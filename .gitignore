@@ -1,0 +1,46 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Environment variables (keep .env.example)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Go Backend binaries, test caches & coverage
+backend/bin/
+backend/cbt-server
+backend/*.exe
+backend/*.out
+backend/*.test
+*.prof
+
+# Runtime uploaded storage (keep templates)
+backend/storage/questions/*
+!backend/storage/questions/.gitkeep
+backend/storage/settings/*
+!backend/storage/settings/.gitkeep
+
+# Node / React Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.local
+
+# Logs & temporary files
+*.log
+tmp/
+temp/
