@@ -148,5 +148,60 @@ export function createBackofficeApi(role = 'admin') {
       api.post(`${base}/exam-sessions/${id}/enroll`, { student_ids: studentIds }).then((r) => r.data),
     unenrollStudent: (sessionId, groupId) =>
       api.delete(`${base}/exam-sessions/${sessionId}/enroll/${groupId}`).then((r) => r.data),
+
+    // Dashboard
+    getDashboard: () => api.get(`${base}/dashboard`).then((r) => r.data.data),
+
+    // Reports & Manual Grading
+    listReports: (params) => api.get(`${base}/reports`, { params }).then((r) => r.data.data),
+    getReportDetail: (examId, params) =>
+      api.get(`${base}/reports/${examId}`, { params }).then((r) => r.data.data),
+    analyzeReport: (examId, studentId) =>
+      api.get(`${base}/reports/${examId}/analyze/${studentId}`).then((r) => r.data.data),
+    gradeAnswer: (examId, payload) =>
+      api.post(`${base}/reports/${examId}/grade-answer`, payload).then((r) => r.data),
+    recalculateGrade: (examId, studentId) =>
+      api.post(`${base}/reports/${examId}/recalculate/${studentId}`).then((r) => r.data),
+    unblockStudent: (gradeId) =>
+      api.post(`${base}/reports/unblock/${gradeId}`).then((r) => r.data),
+    finalizeStudent: (gradeId) =>
+      api.post(`${base}/reports/finalize/${gradeId}`).then((r) => r.data),
+    exportReportExcel: (params) =>
+      api.get(`${base}/reports/export`, { params, responseType: 'blob' }).then((r) => r.data),
+
+    // Live Monitoring
+    listMonitoringSessions: () =>
+      api.get(`${base}/monitoring/sessions`).then((r) => r.data.data || []),
+    getSessionMonitoring: (sessionId, params) =>
+      api.get(`${base}/monitoring/${sessionId}`, { params }).then((r) => r.data.data),
+    resetStudentLogin: (studentId) =>
+      api.post(`${base}/monitoring/reset-session/${studentId}`).then((r) => r.data),
+
+    // Print Cards
+    getPrintCardsConfig: () =>
+      api.get(`${base}/print-cards/config`).then((r) => r.data.data),
+    getPrintCardStudents: (classroomId) =>
+      api.get(`${base}/print-cards/classrooms/${classroomId}/students`).then((r) => r.data.data || []),
+    buildPrintCardsData: (payload) =>
+      api.post(`${base}/print-cards/data`, payload).then((r) => r.data.data),
+    updatePrintCardTemplate: (formData) =>
+      api
+        .post('/admin/print-cards/template', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+        .then((r) => r.data),
+    resetPrintCardTemplate: () =>
+      api.delete('/admin/print-cards/template').then((r) => r.data),
+
+    // Settings & Reset Data (Admin)
+    getSettings: () => api.get('/admin/settings').then((r) => r.data.data),
+    updateSettings: (formData) =>
+      api
+        .post('/admin/settings', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+        .then((r) => r.data),
+    resetAcademicData: (pin) =>
+      api.post('/admin/settings/reset-data', { pin }).then((r) => r.data),
   };
 }

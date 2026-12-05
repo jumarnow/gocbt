@@ -39,10 +39,10 @@ export default function AdminLayout({ title, children }) {
         { name: 'Bank Soal', href: '/admin/questions', icon: DocumentTextIcon },
         { name: 'Paket Ujian', href: '/admin/exams', icon: ClipboardDocumentListIcon },
         { name: 'Sesi Ujian', href: '/admin/sessions', icon: ClockIcon },
-        { name: 'Live Monitoring', href: '/admin/monitoring', icon: SignalIcon, soon: true },
-        { name: 'Laporan Hasil', href: '/admin/reports', icon: ChartBarIcon, soon: true },
-        { name: 'Cetak Kartu', href: '/admin/print-cards', icon: IdentificationIcon, soon: true },
-        { name: 'Pengaturan', href: '/admin/settings', icon: Cog6ToothIcon, soon: true },
+        { name: 'Live Monitoring', href: '/admin/monitoring', icon: SignalIcon },
+        { name: 'Laporan Hasil', href: '/admin/reports', icon: ChartBarIcon },
+        { name: 'Cetak Kartu', href: '/admin/print-cards', icon: IdentificationIcon },
+        { name: 'Pengaturan', href: '/admin/settings', icon: Cog6ToothIcon },
       ]
     : [
         { name: 'Dashboard', href: '/guru/dashboard', icon: Squares2X2Icon },
@@ -50,8 +50,9 @@ export default function AdminLayout({ title, children }) {
         { name: 'Bank Soal', href: '/guru/questions', icon: DocumentTextIcon },
         { name: 'Paket Ujian', href: '/guru/exams', icon: ClipboardDocumentListIcon },
         { name: 'Sesi Ujian', href: '/guru/sessions', icon: ClockIcon },
-        { name: 'Live Monitoring', href: '/guru/monitoring', icon: SignalIcon, soon: true },
-        { name: 'Laporan Hasil', href: '/guru/reports', icon: ChartBarIcon, soon: true },
+        { name: 'Live Monitoring', href: '/guru/monitoring', icon: SignalIcon },
+        { name: 'Laporan Hasil', href: '/guru/reports', icon: ChartBarIcon },
+        { name: 'Cetak Kartu', href: '/guru/print-cards', icon: IdentificationIcon },
       ];
 
   const handleLogout = async () => {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"cbt-backend/internal/cache"
 	"cbt-backend/internal/config"
@@ -22,6 +23,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	questionRepo := repository.NewQuestionRepository(pool)
 	examRepo := repository.NewExamRepository(pool)
 	studentExamRepo := repository.NewStudentExamRepository(pool, examRepo, cacheStore)
+	backofficeRepo := repository.NewBackofficeRepository(pool, examRepo, cacheStore)
 
 	subSvc := service.NewSubscriptionService(cfg, cacheStore, authRepo)
 	authSvc := service.NewAuthService(cfg, cacheStore, authRepo)
@@ -34,6 +36,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	questionHandler := handler.NewQuestionHandler(questionRepo, storageSvc, questionImportSvc)
 	examHandler := handler.NewExamHandler(cfg, examRepo)
 	studentExamHandler := handler.NewStudentExamHandler(studentExamRepo)
+	backofficeHandler := handler.NewBackofficeHandler(cfg, backofficeRepo, examRepo, studentExamRepo, masterRepo, subSvc, storageSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RealIP)
@@ -86,6 +89,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 			// Teacher endpoints (scoped by lesson_user)
 			protected.Route("/guru", func(guru chi.Router) {
 				guru.Use(middleware.RequireRole("guru"))
+				guru.Get("/dashboard", backofficeHandler.TeacherDashboard)
 				guru.Get("/lessons", masterHandler.ListLessons)
 				guru.Get("/classrooms/all", masterHandler.ListAllClassrooms)
 
@@ -119,11 +123,29 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 				guru.Get("/exam-sessions/{id}/enroll", examHandler.ListEnrollable)
 				guru.Post("/exam-sessions/{id}/enroll", examHandler.StoreEnroll)
 				guru.Delete("/exam-sessions/{id}/enroll/{groupId}", examHandler.DestroyEnroll)
+
+				guru.Get("/reports", backofficeHandler.ListReports)
+				guru.Get("/reports/export", backofficeHandler.ExportReportExcel)
+				guru.Get("/reports/{id}", backofficeHandler.ShowReport)
+				guru.Get("/reports/{id}/analyze/{studentId}", backofficeHandler.AnalyzeReport)
+				guru.Post("/reports/{id}/grade-answer", backofficeHandler.GradeAnswer)
+				guru.Post("/reports/{id}/recalculate/{studentId}", backofficeHandler.RecalculateGrade)
+				guru.Post("/reports/unblock/{gradeId}", backofficeHandler.UnblockStudent)
+				guru.Post("/reports/finalize/{gradeId}", backofficeHandler.FinalizeStudent)
+
+				guru.Get("/monitoring/sessions", backofficeHandler.ListMonitoringSessions)
+				guru.Get("/monitoring/{sessionId}", backofficeHandler.ShowMonitoring)
+				guru.Post("/monitoring/reset-session/{studentId}", backofficeHandler.ResetStudentLogin)
+
+				guru.Get("/print-cards/config", backofficeHandler.PrintCardsConfig)
+				guru.Get("/print-cards/classrooms/{classroomId}/students", backofficeHandler.PrintCardsClassroomStudents)
+				guru.Post("/print-cards/data", backofficeHandler.BuildPrintCardsData)
 			})
 
 			// Admin endpoints
 			protected.Route("/admin", func(admin chi.Router) {
 				admin.Use(middleware.RequireRole("admin"))
+				admin.Get("/dashboard", backofficeHandler.AdminDashboard)
 
 				admin.Get("/lessons", masterHandler.ListLessons)
 				admin.Get("/lessons/all", masterHandler.ListAllLessons)
@@ -179,9 +201,56 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 				admin.Get("/exam-sessions/{id}/enroll", examHandler.ListEnrollable)
 				admin.Post("/exam-sessions/{id}/enroll", examHandler.StoreEnroll)
 				admin.Delete("/exam-sessions/{id}/enroll/{groupId}", examHandler.DestroyEnroll)
+
+				admin.Get("/reports", backofficeHandler.ListReports)
+				admin.Get("/reports/export", backofficeHandler.ExportReportExcel)
+				admin.Get("/reports/{id}", backofficeHandler.ShowReport)
+				admin.Get("/reports/{id}/analyze/{studentId}", backofficeHandler.AnalyzeReport)
+				admin.Post("/reports/{id}/grade-answer", backofficeHandler.GradeAnswer)
+				admin.Post("/reports/{id}/recalculate/{studentId}", backofficeHandler.RecalculateGrade)
+				admin.Post("/reports/unblock/{gradeId}", backofficeHandler.UnblockStudent)
+				admin.Post("/reports/finalize/{gradeId}", backofficeHandler.FinalizeStudent)
+
+				admin.Get("/monitoring/sessions", backofficeHandler.ListMonitoringSessions)
+				admin.Get("/monitoring/{sessionId}", backofficeHandler.ShowMonitoring)
+				admin.Post("/monitoring/reset-session/{studentId}", backofficeHandler.ResetStudentLogin)
+
+				admin.Get("/print-cards/config", backofficeHandler.PrintCardsConfig)
+				admin.Get("/print-cards/classrooms/{classroomId}/students", backofficeHandler.PrintCardsClassroomStudents)
+				admin.Post("/print-cards/template", backofficeHandler.UpdatePrintCardTemplate)
+				admin.Delete("/print-cards/template", backofficeHandler.ResetPrintCardTemplate)
+				admin.Post("/print-cards/data", backofficeHandler.BuildPrintCardsData)
+
+				admin.Get("/settings", backofficeHandler.GetSettings)
+				admin.Post("/settings", backofficeHandler.UpdateSettings)
+				admin.Put("/settings", backofficeHandler.UpdateSettings)
+				admin.Post("/settings/reset-data", backofficeHandler.ResetData)
 			})
 		})
 	})
+
+	// Optional single-binary / single-container React SPA static serving
+	if cfg.FrontendDistPath != "" {
+		distAbs, err := filepath.Abs(cfg.FrontendDistPath)
+		if err == nil {
+			if info, statErr := os.Stat(distAbs); statErr == nil && info.IsDir() {
+				fsHandler := http.FileServer(http.Dir(distAbs))
+				r.Get("/*", func(w http.ResponseWriter, req *http.Request) {
+					if strings.HasPrefix(req.URL.Path, "/api/") || strings.HasPrefix(req.URL.Path, "/storage/") {
+						http.NotFound(w, req)
+						return
+					}
+					cleanPath := filepath.Clean(req.URL.Path)
+					fullPath := filepath.Join(distAbs, cleanPath)
+					if st, err := os.Stat(fullPath); err == nil && !st.IsDir() {
+						fsHandler.ServeHTTP(w, req)
+						return
+					}
+					http.ServeFile(w, req, filepath.Join(distAbs, "index.html"))
+				})
+			}
+		}
+	}
 
 	return r
 }

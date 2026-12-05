@@ -24,6 +24,7 @@ type Config struct {
 	JWTSecret         string
 	JWTExpiresHours   int
 	StoragePath       string
+	FrontendDistPath  string
 	CORSAllowedOrigin string
 }
 
@@ -58,6 +59,7 @@ func Load() *Config {
 		JWTSecret:         getEnv("JWT_SECRET", "dev-cbt-super-secret-jwt-key-2026"),
 		JWTExpiresHours:   getEnvInt("JWT_EXPIRES_HOURS", 12),
 		StoragePath:       getEnv("STORAGE_PATH", "./storage"),
+		FrontendDistPath:  strings.TrimSpace(os.Getenv("FRONTEND_DIST_PATH")),
 		CORSAllowedOrigin: getEnv("CORS_ALLOWED_ORIGIN", "http://localhost:5173"),
 	}
 }

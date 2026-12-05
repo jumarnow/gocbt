@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cbt
+      POSTGRES_USER: cbt
+      POSTGRES_PASSWORD: cbt_password_change_me
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cbt -d cbt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  cbt:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      APP_NAME: "YUME CBT"
+      APP_PORT: "8080"
+      APP_TIMEZONE: "Asia/Jakarta"
+      DATABASE_URL: "postgres://cbt:cbt_password_change_me@postgres:5432/cbt?sslmode=disable"
+      DB_MAX_CONNS: "20"
+      DB_MIN_CONNS: "2"
+      JWT_SECRET: "change-this-to-a-strong-random-secret"
+      RESET_DATA_PIN: "12345678"
+      STORAGE_PATH: "/app/storage"
+      FRONTEND_DIST_PATH: "/app/frontend_dist"
+    volumes:
+      - cbt_storage:/app/storage
+
+volumes:
+  pg_data:
+  cbt_storage:

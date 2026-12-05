@@ -109,6 +109,35 @@ func (s *StorageService) DeleteQuestionImage(filename *string) {
 	_ = os.Remove(filepath.Join(s.questionsDir, base))
 }
 
+func (s *StorageService) StoreSettingsImageBytes(data []byte) (string, error) {
+	ext, ok := s.DetectValidImageExtension(data)
+	if !ok {
+		return "", ErrInvalidImage
+	}
+
+	rnd := make([]byte, 20)
+	if _, err := rand.Read(rnd); err != nil {
+		return "", err
+	}
+	filename := hex.EncodeToString(rnd) + "." + ext
+	target := filepath.Join(s.settingsDir, filename)
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return "", err
+	}
+	return filename, nil
+}
+
+func (s *StorageService) DeleteSettingsImage(filename *string) {
+	if filename == nil || strings.TrimSpace(*filename) == "" {
+		return
+	}
+	base := filepath.Base(strings.TrimSpace(*filename))
+	if base == "" || base == "." || base == "/" {
+		return
+	}
+	_ = os.Remove(filepath.Join(s.settingsDir, base))
+}
+
 // ProcessInlineHTMLImages extracts embedded data:image/...;base64,... tags into physical files.
 func (s *StorageService) ProcessInlineHTMLImages(htmlContent string) (string, error) {
 	if !strings.Contains(strings.ToLower(htmlContent), "data:image/") {
