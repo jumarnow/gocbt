@@ -268,7 +268,7 @@ func (h *QuestionHandler) BulkDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) ExportExcelFormat(w http.ResponseWriter, r *http.Request) {
-	data, err := h.importSvc.GenerateExcelFormat()
+	data, err := h.importSvc.GenerateExcelFormat(r.Context())
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal membuat template Excel soal.")
 		return

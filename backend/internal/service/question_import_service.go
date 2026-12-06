@@ -39,50 +39,406 @@ func NewQuestionImportService(
 	}
 }
 
-func (s *QuestionImportService) GenerateExcelFormat() ([]byte, error) {
+const (
+	questionDataSheetName  = "Format Import Soal"
+	questionGuideSheetName = "Panduan dan Referensi"
+)
+
+func (s *QuestionImportService) GenerateExcelFormat(ctx context.Context) ([]byte, error) {
 	f := excelize.NewFile()
 	defer func() { _ = f.Close() }()
 
-	sheet := "Format Import Soal"
-	_ = f.SetSheetName(f.GetSheetName(0), sheet)
-
-	rows := [][]any{
-		{"lesson", "classroom", "type", "difficulty", "kompetensi", "question", "option_1", "option_2", "option_3", "option_4", "option_5", "answer"},
-		{
-			"Nama Mata Pelajaran (misal: Matematika) atau ID Mapel",
-			"Nama Kelas (misal: X IPA 1) atau ID Kelas, kosongkan jika Umum",
-			"pg / pg_kompleks / benar_salah / menjodohkan / isian / uraian",
-			"mudah / sedang / sulit",
-			"Kompetensi Dasar (opsional)",
-			"Teks soal lengkap",
-			"Teks pilihan A",
-			"Teks pilihan B",
-			"Teks pilihan C",
-			"Teks pilihan D",
-			"Teks pilihan E (opsional)",
-			"Jawaban benar (1-5, 1,3,5, Benar/Salah, teks essay, atau Premis = Respon | ...)",
-		},
-		{"", "", "", "", "", "", "", "", "", "", "", ""},
-		{"Informatika", "", "pg", "mudah", "KD 3.1", "Komponen otak utama komputer adalah...", "CPU", "RAM", "HDD", "PSU", "", "1"},
-		{"Informatika", "", "pg_kompleks", "sedang", "KD 3.2", "Manakah perangkat input komputer?", "Keyboard", "Monitor", "Mouse", "Speaker", "", "1,3"},
-		{"Informatika", "", "benar_salah", "mudah", "KD 3.3", "RAM bersifat volatile (hilang saat listrik mati).", "", "", "", "", "", "Benar"},
-		{"Informatika", "", "menjodohkan", "sedang", "KD 3.4", "Jodohkan ekstensi berkas dengan aplikasinya!", "", "", "", "", "", ".docx = Word | .xlsx = Excel | .pptx = PowerPoint"},
-		{"Informatika", "", "isian", "mudah", "KD 3.5", "Satuan data terkecil bernilai 0 atau 1 disebut...", "", "", "", "", "", "bit"},
-		{"Informatika", "", "uraian", "sulit", "KD 4.1", "Jelaskan perbedaan RAM dan ROM!", "", "", "", "", "", "Rubrik: RAM volatile, ROM non-volatile"},
+	sheet := questionDataSheetName
+	if err := f.SetSheetName(f.GetSheetName(0), sheet); err != nil {
+		return nil, err
 	}
 
-	for idx, row := range rows {
-		cell, _ := excelize.CoordinatesToCellName(1, idx+1)
-		if err := f.SetSheetRow(sheet, cell, &row); err != nil {
+	lessons, err := s.masterRepo.ListAllLessons(ctx)
+	if err != nil {
+		return nil, err
+	}
+	classrooms, err := s.masterRepo.ListAllClassrooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	firstLesson := "Informatika"
+	if len(lessons) > 0 {
+		firstLesson = lessons[0].Title
+	}
+
+	if err := buildQuestionDataSheet(f, sheet, firstLesson); err != nil {
+		return nil, err
+	}
+
+	lessonRef, classroomRef, err := buildQuestionGuideSheet(f, questionGuideSheetName, lessons, classrooms)
+	if err != nil {
+		return nil, err
+	}
+
+	if lessonRef != "" {
+		dvLesson := excelize.NewDataValidation(true)
+		dvLesson.Sqref = "A4:A500"
+		dvLesson.SetSqrefDropList(lessonRef)
+		dvLesson.SetInput("Mata Pelajaran", "Pilih nama mapel terdaftar pada sheet Panduan dan Referensi.")
+		if err := f.AddDataValidation(sheet, dvLesson); err != nil {
 			return nil, err
 		}
 	}
+	if classroomRef != "" {
+		dvClass := excelize.NewDataValidation(true)
+		dvClass.Sqref = "B4:B500"
+		dvClass.SetSqrefDropList(classroomRef)
+		dvClass.SetInput("Kelas (Opsional)", "Pilih nama kelas atau kosongkan untuk soal Umum.")
+		if err := f.AddDataValidation(sheet, dvClass); err != nil {
+			return nil, err
+		}
+	}
+
+	f.SetActiveSheet(0)
 
 	var buf bytes.Buffer
 	if err := f.Write(&buf); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func buildQuestionDataSheet(f *excelize.File, sheet, sampleLesson string) error {
+	rows := [][]any{
+		{"lesson", "classroom", "type", "difficulty", "kompetensi", "question", "option_1", "option_2", "option_3", "option_4", "option_5", "answer"},
+		{
+			"Nama Mapel (misal: Matematika) atau ID Mapel",
+			"Nama Kelas (opsional, kosongkan jika Umum)",
+			"pg / pg_kompleks / benar_salah / menjodohkan / isian / uraian",
+			"mudah / sedang / sulit",
+			"Kompetensi Dasar (opsional)",
+			"Teks soal lengkap (dukung $rumus$ LaTeX)",
+			"Teks pilihan A",
+			"Teks pilihan B",
+			"Teks pilihan C",
+			"Teks pilihan D",
+			"Teks pilihan E (opsional)",
+			"Kunci: 1-5, 1,3,5, Benar/Salah, teks essay, atau Premis = Respon | ...",
+		},
+		{"", "", "", "", "", "", "", "", "", "", "", ""},
+		{sampleLesson, "", "pg", "mudah", "KD 3.1", "Komponen otak utama komputer adalah...", "CPU", "RAM", "HDD", "PSU", "", "1"},
+		{sampleLesson, "", "pg_kompleks", "sedang", "KD 3.2", "Manakah perangkat input komputer?", "Keyboard", "Monitor", "Mouse", "Speaker", "", "1,3"},
+		{sampleLesson, "", "benar_salah", "mudah", "KD 3.3", "RAM bersifat volatile (hilang saat listrik mati).", "", "", "", "", "", "Benar"},
+		{sampleLesson, "", "menjodohkan", "sedang", "KD 3.4", "Jodohkan ekstensi berkas dengan aplikasinya!", "", "", "", "", "", ".docx = Word | .xlsx = Excel | .pptx = PowerPoint"},
+		{sampleLesson, "", "isian", "mudah", "KD 3.5", "Satuan data terkecil bernilai 0 atau 1 disebut...", "", "", "", "", "", "bit"},
+		{sampleLesson, "", "uraian", "sulit", "KD 4.1", "Jelaskan perbedaan RAM dan ROM!", "", "", "", "", "", "Rubrik: RAM volatile, ROM non-volatile"},
+	}
+
+	for idx, row := range rows {
+		cell, _ := excelize.CoordinatesToCellName(1, idx+1)
+		if err := f.SetSheetRow(sheet, cell, &row); err != nil {
+			return err
+		}
+	}
+
+	colWidths := map[string]float64{
+		"A": 22,
+		"B": 18,
+		"C": 16,
+		"D": 14,
+		"E": 20,
+		"F": 44,
+		"G": 18,
+		"H": 18,
+		"I": 18,
+		"J": 18,
+		"K": 18,
+		"L": 36,
+	}
+	for col, w := range colWidths {
+		if err := f.SetColWidth(sheet, col, col, w); err != nil {
+			return err
+		}
+	}
+
+	// Preserve text values (like "1,3", "01", or numeric classroom/lesson IDs)
+	textColStyle, err := f.NewStyle(&excelize.Style{NumFmt: 49})
+	if err != nil {
+		return err
+	}
+	for _, col := range []string{"A", "B", "E", "L"} {
+		if err := f.SetColStyle(sheet, col, textColStyle); err != nil {
+			return err
+		}
+	}
+
+	headerStyle, err := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#1E3A8A"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border:    excelThinBorders("#1E40AF"),
+	})
+	if err != nil {
+		return err
+	}
+	if err := f.SetCellStyle(sheet, "A1", "L1", headerStyle); err != nil {
+		return err
+	}
+	if err := f.SetRowHeight(sheet, 1, 30); err != nil {
+		return err
+	}
+
+	instrStyle, err := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Size: 9.5, Color: "#1E3A8A", Italic: true},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#EFF6FF"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true},
+		Border:    excelThinBorders("#BFDBFE"),
+	})
+	if err != nil {
+		return err
+	}
+	if err := f.SetCellStyle(sheet, "A2", "L2", instrStyle); err != nil {
+		return err
+	}
+	if err := f.SetRowHeight(sheet, 2, 42); err != nil {
+		return err
+	}
+
+	sepStyle, err := f.NewStyle(&excelize.Style{
+		Fill:   excelize.Fill{Type: "pattern", Color: []string{"#F1F5F9"}, Pattern: 1},
+		Border: excelThinBorders("#E2E8F0"),
+	})
+	if err != nil {
+		return err
+	}
+	if err := f.SetCellStyle(sheet, "A3", "L3", sepStyle); err != nil {
+		return err
+	}
+	if err := f.SetRowHeight(sheet, 3, 10); err != nil {
+		return err
+	}
+
+	colSpecs := []struct {
+		col    string
+		align  string
+		numFmt int
+	}{
+		{"A", "left", 49},
+		{"B", "center", 49},
+		{"C", "center", 0},
+		{"D", "center", 0},
+		{"E", "left", 49},
+		{"F", "left", 0},
+		{"G", "left", 0},
+		{"H", "left", 0},
+		{"I", "left", 0},
+		{"J", "left", 0},
+		{"K", "left", 0},
+		{"L", "left", 49},
+	}
+
+	exampleFills := []string{"#FFFFFF", "#F8FAFC"}
+	for r := 4; r <= 9; r++ {
+		fill := exampleFills[(r-4)%2]
+		if err := f.SetRowHeight(sheet, r, 28); err != nil {
+			return err
+		}
+		for _, spec := range colSpecs {
+			st, err := f.NewStyle(&excelize.Style{
+				Font:      &excelize.Font{Size: 10, Color: "#334155"},
+				Fill:      excelize.Fill{Type: "pattern", Color: []string{fill}, Pattern: 1},
+				Alignment: &excelize.Alignment{Horizontal: spec.align, Vertical: "center", WrapText: true},
+				Border:    excelThinBorders("#CBD5E1"),
+				NumFmt:    spec.numFmt,
+			})
+			if err != nil {
+				return err
+			}
+			cell := fmt.Sprintf("%s%d", spec.col, r)
+			if err := f.SetCellStyle(sheet, cell, cell, st); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, spec := range colSpecs {
+		st, err := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 10, Color: "#0F172A"},
+			Alignment: &excelize.Alignment{Horizontal: spec.align, Vertical: "center", WrapText: true},
+			Border:    excelThinBorders("#E2E8F0"),
+			NumFmt:    spec.numFmt,
+		})
+		if err != nil {
+			return err
+		}
+		if err := f.SetCellStyle(sheet, spec.col+"10", spec.col+"60", st); err != nil {
+			return err
+		}
+	}
+	for r := 10; r <= 60; r++ {
+		if err := f.SetRowHeight(sheet, r, 22); err != nil {
+			return err
+		}
+	}
+
+	if err := f.SetPanes(sheet, &excelize.Panes{
+		Freeze:      true,
+		YSplit:      3,
+		TopLeftCell: "A4",
+		ActivePane:  "bottomLeft",
+		Selection: []excelize.Selection{
+			{SQRef: "A4", ActiveCell: "A4", Pane: "bottomLeft"},
+		},
+	}); err != nil {
+		return err
+	}
+
+	_ = f.AddIgnoredErrors(sheet, "A4:L500", excelize.IgnoredErrorsNumberStoredAsText)
+
+	dvType := excelize.NewDataValidation(true)
+	dvType.Sqref = "C4:C500"
+	if err := dvType.SetDropList([]string{"pg", "pg_kompleks", "benar_salah", "menjodohkan", "isian", "uraian"}); err != nil {
+		return err
+	}
+	dvType.SetInput("Tipe Soal", "Pilih salah satu dari 6 tipe soal yang didukung sistem.")
+	if err := f.AddDataValidation(sheet, dvType); err != nil {
+		return err
+	}
+
+	dvDiff := excelize.NewDataValidation(true)
+	dvDiff.Sqref = "D4:D500"
+	if err := dvDiff.SetDropList([]string{"mudah", "sedang", "sulit"}); err != nil {
+		return err
+	}
+	dvDiff.SetInput("Tingkat Kesulitan", "Pilih mudah, sedang, atau sulit.")
+	return f.AddDataValidation(sheet, dvDiff)
+}
+
+func buildQuestionGuideSheet(f *excelize.File, sheet string, lessons []domain.Lesson, classrooms []domain.Classroom) (string, string, error) {
+	if _, err := f.NewSheet(sheet); err != nil {
+		return "", "", err
+	}
+
+	for col, w := range map[string]float64{"A": 18, "B": 30, "C": 48, "D": 34} {
+		if err := f.SetColWidth(sheet, col, col, w); err != nil {
+			return "", "", err
+		}
+	}
+
+	_ = f.SetSheetRow(sheet, "A1", &[]any{"PANDUAN IMPORT BANK SOAL EXCEL"})
+	_ = f.SetSheetRow(sheet, "A2", &[]any{"Isi soal pada sheet 'Format Import Soal' mulai baris ke-4. Baris 1-3 jangan dihapus. Hapus atau ganti 6 baris contoh sebelum upload."})
+	_ = f.MergeCell(sheet, "A1", "D1")
+	_ = f.MergeCell(sheet, "A2", "D2")
+
+	titleStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 13, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#1E3A8A"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+	subtitleStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Size: 10, Color: "#1E3A8A", Italic: true},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#EFF6FF"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border:    excelThinBorders("#BFDBFE"),
+	})
+	subHeaderStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 10, Color: "#FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#334155"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border:    excelThinBorders("#475569"),
+	})
+	codeStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 10, Color: "#1E3A8A"},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border:    excelThinBorders("#CBD5E1"),
+	})
+	bodyStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Size: 10, Color: "#1E293B"},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true},
+		Border:    excelThinBorders("#CBD5E1"),
+	})
+	textStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Size: 10, Color: "#0F172A"},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
+		Border:    excelThinBorders("#CBD5E1"),
+		NumFmt:    49,
+	})
+	sectionStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#1E3A8A"},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
+	})
+
+	_ = f.SetCellStyle(sheet, "A1", "D1", titleStyle)
+	_ = f.SetCellStyle(sheet, "A2", "D2", subtitleStyle)
+	_ = f.SetRowHeight(sheet, 1, 30)
+	_ = f.SetRowHeight(sheet, 2, 26)
+
+	_ = f.SetSheetRow(sheet, "A4", &[]any{"Tipe Soal", "Penggunaan Opsi (option_1..5)", "Format Kolom answer", "Contoh answer"})
+	_ = f.SetCellStyle(sheet, "A4", "D4", subHeaderStyle)
+	_ = f.SetRowHeight(sheet, 4, 24)
+
+	typeGuides := [][]any{
+		{"pg", "Isi minimal option_1 s/d option_2 (maks 5 opsi).", "Nomor indeks opsi benar (1 sampai 5).", "1"},
+		{"pg_kompleks", "Isi opsi pilihan (maks 5 opsi).", "Daftar nomor opsi benar dipisah koma.", "1,3"},
+		{"benar_salah", "Kosongkan option_1..5.", "Tulis Benar atau Salah.", "Benar"},
+		{"menjodohkan", "Kosongkan option_1..5.", "Pasangan 'Premis = Respon' dipisah tanda '|'.", ".docx = Word | .xlsx = Excel"},
+		{"isian", "Kosongkan option_1..5.", "Teks jawaban singkat (pisahkan variasi dengan '|').", "bit"},
+		{"uraian", "Kosongkan option_1..5.", "Rubrik penilaian / referensi koreksi (opsional).", "Rubrik: RAM volatile, ROM non-volatile"},
+	}
+	for idx, row := range typeGuides {
+		r := 5 + idx
+		_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", r), &row)
+		_ = f.SetRowHeight(sheet, r, 26)
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", r), fmt.Sprintf("A%d", r), codeStyle)
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("B%d", r), fmt.Sprintf("D%d", r), bodyStyle)
+	}
+
+	_ = f.SetSheetRow(sheet, "A12", &[]any{"REFERENSI MATA PELAJARAN & KELAS TERDAFTAR"})
+	_ = f.MergeCell(sheet, "A12", "D12")
+	_ = f.SetCellStyle(sheet, "A12", "D12", sectionStyle)
+	_ = f.SetRowHeight(sheet, 12, 24)
+
+	_ = f.SetSheetRow(sheet, "A13", &[]any{"No.", "Mata Pelajaran (kolom lesson)", "Kelas (kolom classroom)", "Catatan"})
+	_ = f.SetCellStyle(sheet, "A13", "D13", subHeaderStyle)
+	_ = f.SetRowHeight(sheet, 13, 22)
+
+	maxRows := len(lessons)
+	if len(classrooms) > maxRows {
+		maxRows = len(classrooms)
+	}
+	if maxRows == 0 {
+		_ = f.SetSheetRow(sheet, "A14", &[]any{"-", "(Belum ada mapel)", "(Belum ada kelas)", "Tambahkan mapel & kelas di menu master."})
+		_ = f.SetCellStyle(sheet, "A14", "D14", bodyStyle)
+		_ = f.SetRowHeight(sheet, 14, 22)
+		return "", "", nil
+	}
+
+	for i := 0; i < maxRows; i++ {
+		r := 14 + i
+		lessonTitle := ""
+		if i < len(lessons) {
+			lessonTitle = lessons[i].Title
+		}
+		classTitle := ""
+		if i < len(classrooms) {
+			classTitle = classrooms[i].Title
+		}
+		note := ""
+		if i == 0 {
+			note = "Kosongkan kolom classroom untuk soal Umum"
+		}
+		_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", r), &[]any{i + 1, lessonTitle, classTitle, note})
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("A%d", r), fmt.Sprintf("A%d", r), codeStyle)
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("B%d", r), fmt.Sprintf("C%d", r), textStyle)
+		_ = f.SetCellStyle(sheet, fmt.Sprintf("D%d", r), fmt.Sprintf("D%d", r), bodyStyle)
+		_ = f.SetRowHeight(sheet, r, 20)
+	}
+
+	lessonRef := ""
+	if len(lessons) > 0 {
+		lessonRef = fmt.Sprintf("'%s'!$B$14:$B$%d", sheet, 13+len(lessons))
+	}
+	classroomRef := ""
+	if len(classrooms) > 0 {
+		classroomRef = fmt.Sprintf("'%s'!$C$14:$C$%d", sheet, 13+len(classrooms))
+	}
+	return lessonRef, classroomRef, nil
 }
 
 func (s *QuestionImportService) ImportExcel(ctx context.Context, r io.Reader, allowedLessonIDs []int64) (*QuestionImportResult, error) {

@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"testing"
@@ -230,6 +231,76 @@ func TestMilestone2QuestionBankExamsAndSessions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(ixOut.Data, &ixResult))
 	require.Equal(t, 2, ixResult.Imported)
 	require.Empty(t, ixResult.Errors)
+
+	// 3b. Styled Question Excel Format download + round-trip import check
+	qFmtReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/admin/questions/export-format", nil)
+	qFmtReq.Header.Set("Authorization", "Bearer "+adminToken)
+	qFmtResp, err := http.DefaultClient.Do(qFmtReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, qFmtResp.StatusCode)
+	qFmtBytes, err := io.ReadAll(qFmtResp.Body)
+	require.NoError(t, err)
+	_ = qFmtResp.Body.Close()
+
+	qFmtBook, err := excelize.OpenReader(bytes.NewReader(qFmtBytes))
+	require.NoError(t, err)
+	defer func() { _ = qFmtBook.Close() }()
+	require.Equal(t, []string{"Format Import Soal", "Panduan dan Referensi"}, qFmtBook.GetSheetList())
+
+	qFmtRows, err := qFmtBook.GetRows("Format Import Soal")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(qFmtRows), 9)
+	require.Equal(t, "lesson", qFmtRows[0][0])
+	require.Equal(t, "answer", qFmtRows[0][11])
+
+	qhStyleID, err := qFmtBook.GetCellStyle("Format Import Soal", "A1")
+	require.NoError(t, err)
+	qhStyle, err := qFmtBook.GetStyle(qhStyleID)
+	require.NoError(t, err)
+	require.True(t, qhStyle.Font.Bold)
+	require.Contains(t, qhStyle.Fill.Color, "1E3A8A")
+
+	qColW, err := qFmtBook.GetColWidth("Format Import Soal", "F")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, qColW, 40.0)
+
+	qPanes, err := qFmtBook.GetPanes("Format Import Soal")
+	require.NoError(t, err)
+	require.True(t, qPanes.Freeze)
+	require.Equal(t, 3, qPanes.YSplit)
+
+	qDvs, err := qFmtBook.GetDataValidations("Format Import Soal")
+	require.NoError(t, err)
+	require.Len(t, qDvs, 4)
+
+	// Round-trip import the 6 sample questions for Matematika (guru scoped to Matematika)
+	for r := 4; r <= 9; r++ {
+		_ = qFmtBook.SetCellStr("Format Import Soal", fmt.Sprintf("A%d", r), "Matematika")
+	}
+	var rtQBuf bytes.Buffer
+	require.NoError(t, qFmtBook.Write(&rtQBuf))
+
+	var rtIxBuf bytes.Buffer
+	rtIxMw := multipart.NewWriter(&rtIxBuf)
+	rtIxFw, _ := rtIxMw.CreateFormFile("file", "format-import-bank-soal.xlsx")
+	_, _ = rtIxFw.Write(rtQBuf.Bytes())
+	_ = rtIxMw.Close()
+	rtIxReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/guru/questions/import", &rtIxBuf)
+	rtIxReq.Header.Set("Content-Type", rtIxMw.FormDataContentType())
+	rtIxReq.Header.Set("Authorization", "Bearer "+guruToken)
+	rtIxResp, err := http.DefaultClient.Do(rtIxReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rtIxResp.StatusCode)
+	var rtIxOut apiResp
+	require.NoError(t, json.NewDecoder(rtIxResp.Body).Decode(&rtIxOut))
+	_ = rtIxResp.Body.Close()
+	var rtIxResult struct {
+		Imported int      `json:"imported"`
+		Errors   []string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(rtIxOut.Data, &rtIxResult))
+	require.Equal(t, 6, rtIxResult.Imported)
+	require.Empty(t, rtIxResult.Errors)
 
 	// 4. Word (.docx) Import with OMML -> LaTeX
 	docxBytes := createSampleDocxWithOMML(t)
