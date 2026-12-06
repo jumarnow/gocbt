@@ -8,6 +8,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,13 +35,17 @@ type apiResp struct {
 
 func setupTestServer(t *testing.T, mutators ...func(*config.Config)) (*httptest.Server, *pgxpool.Pool) {
 	t.Helper()
+	testDBURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	if testDBURL == "" {
+		testDBURL = "postgres://localhost:5432/cbt_test?sslmode=disable"
+	}
 	cfg := &config.Config{
 		AppName:         "YUME CBT Test",
 		AppPort:         "0",
 		Timezone:        "Asia/Jakarta",
 		Location:        time.FixedZone("WIB", 7*3600),
 		ResetDataPIN:    "12345678",
-		DatabaseURL:     "postgres://localhost:5432/cbt?sslmode=disable",
+		DatabaseURL:     testDBURL,
 		DBMaxConns:      10,
 		DBMinConns:      1,
 		JWTSecret:       "test-jwt-secret-key",
@@ -48,6 +55,11 @@ func setupTestServer(t *testing.T, mutators ...func(*config.Config)) (*httptest.
 	for _, fn := range mutators {
 		fn(cfg)
 	}
+
+	parsedDBURL, err := url.Parse(cfg.DatabaseURL)
+	require.NoError(t, err)
+	dbName := strings.TrimPrefix(parsedDBURL.Path, "/")
+	require.True(t, strings.HasSuffix(dbName, "_test"), "refusing to truncate non-test database %q", dbName)
 
 	ctx := context.Background()
 	pool, err := database.Connect(ctx, cfg)
@@ -242,6 +254,85 @@ func TestMilestone1EndToEnd(t *testing.T) {
 	require.NoError(t, json.Unmarshal(importOut.Data, &importResult))
 	require.Equal(t, 1, importResult.RowsImported)
 	require.Len(t, importResult.Errors, 1)
+
+	// 7. Styled Excel Student Import Format
+	fmtReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/admin/students/export-format", nil)
+	require.NoError(t, err)
+	fmtReq.Header.Set("Authorization", "Bearer "+adminToken)
+	fmtResp, err := http.DefaultClient.Do(fmtReq)
+	require.NoError(t, err)
+	defer func() { _ = fmtResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, fmtResp.StatusCode)
+
+	fmtBytes, err := io.ReadAll(fmtResp.Body)
+	require.NoError(t, err)
+	fmtBook, err := excelize.OpenReader(bytes.NewReader(fmtBytes))
+	require.NoError(t, err)
+	defer func() { _ = fmtBook.Close() }()
+
+	sheets := fmtBook.GetSheetList()
+	require.Equal(t, []string{"Data Siswa", "Panduan dan Kelas"}, sheets)
+
+	rows, err := fmtBook.GetRows("Data Siswa")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(rows), 3)
+	require.Equal(t, []string{"nisn", "name", "password", "gender", "classroom"}, rows[0])
+
+	headerStyleID, err := fmtBook.GetCellStyle("Data Siswa", "A1")
+	require.NoError(t, err)
+	headerStyle, err := fmtBook.GetStyle(headerStyleID)
+	require.NoError(t, err)
+	require.NotNil(t, headerStyle.Font)
+	require.True(t, headerStyle.Font.Bold)
+	require.Contains(t, headerStyle.Fill.Color, "1E3A8A")
+
+	colW, err := fmtBook.GetColWidth("Data Siswa", "B")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, colW, 30.0)
+
+	panes, err := fmtBook.GetPanes("Data Siswa")
+	require.NoError(t, err)
+	require.True(t, panes.Freeze)
+	require.Equal(t, 1, panes.YSplit)
+
+	dvs, err := fmtBook.GetDataValidations("Data Siswa")
+	require.NoError(t, err)
+	require.Len(t, dvs, 2)
+
+	// Verify round-trip compatibility with Import endpoint using the generated template
+	_ = fmtBook.SetCellStr("Data Siswa", "A2", "2024999")
+	_ = fmtBook.SetCellStr("Data Siswa", "B2", "Siswa Dari Template")
+	_ = fmtBook.SetCellStr("Data Siswa", "A3", "2024998")
+	_ = fmtBook.SetCellStr("Data Siswa", "B3", "Siswi Dari Template")
+	var rtXlsx bytes.Buffer
+	require.NoError(t, fmtBook.Write(&rtXlsx))
+
+	var rtBody bytes.Buffer
+	rtMw := multipart.NewWriter(&rtBody)
+	rtFw, err := rtMw.CreateFormFile("file", "format-import-siswa.xlsx")
+	require.NoError(t, err)
+	_, err = rtFw.Write(rtXlsx.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, rtMw.Close())
+
+	rtReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/students/import", &rtBody)
+	require.NoError(t, err)
+	rtReq.Header.Set("Content-Type", rtMw.FormDataContentType())
+	rtReq.Header.Set("Authorization", "Bearer "+adminToken)
+	rtResp, err := http.DefaultClient.Do(rtReq)
+	require.NoError(t, err)
+	defer func() { _ = rtResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, rtResp.StatusCode)
+
+	var rtOut apiResp
+	require.NoError(t, json.NewDecoder(rtResp.Body).Decode(&rtOut))
+	var rtResult struct {
+		RowsImported int      `json:"rows_imported"`
+		Errors       []string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(rtOut.Data, &rtResult))
+	require.Equal(t, 2, rtResult.RowsImported)
+	require.Empty(t, rtResult.Errors)
 }
 
 func TestSubscriptionExpiredGuard(t *testing.T) {

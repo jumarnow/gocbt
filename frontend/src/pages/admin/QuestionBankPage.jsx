@@ -135,10 +135,11 @@ export default function QuestionBankPage() {
   return (
     <AdminLayout title="Bank Soal">
       <div className="card overflow-hidden">
-        <div className="p-4 border-b border-surface-200 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="relative min-w-[200px] flex-1 max-w-xs">
+        <div className="p-4 border-b border-surface-200 bg-surface-50/40 space-y-3">
+          {/* Row 1: Search & Actions */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="relative w-full sm:max-w-sm">
                 <MagnifyingGlassIcon className="w-4 h-4 text-surface-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -152,72 +153,24 @@ export default function QuestionBankPage() {
                 />
               </div>
 
-              <select
-                value={lessonId}
-                onChange={(e) => {
-                  setLessonId(e.target.value);
-                  setPage(1);
-                }}
-                className="form-select w-44 py-2"
-              >
-                <option value="">Semua Mapel</option>
-                {lessons.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.title}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={classroomId}
-                onChange={(e) => {
-                  setClassroomId(e.target.value);
-                  setPage(1);
-                }}
-                className="form-select w-44 py-2"
-              >
-                <option value="">Semua Kelas</option>
-                <option value="general">Umum (Semua Kelas)</option>
-                {classrooms.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={typeFilter}
-                onChange={(e) => {
-                  setTypeFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="form-select w-40 py-2"
-              >
-                <option value="">Semua Tipe</option>
-                {Object.entries(TYPE_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={perPage}
-                onChange={(e) => {
-                  setPerPage(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="form-select w-20 py-2"
-              >
-                {[20, 25, 50, 100].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+              {(q || lessonId || classroomId || typeFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQ('');
+                    setLessonId('');
+                    setClassroomId('');
+                    setTypeFilter('');
+                    setPage(1);
+                  }}
+                  className="text-xs font-medium text-primary-600 hover:text-primary-700 whitespace-nowrap cursor-pointer px-2 py-1 rounded-md hover:bg-primary-50 transition-colors"
+                >
+                  Reset Filter
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {selectedIds.length > 0 && (
                 <button
                   type="button"
@@ -264,6 +217,73 @@ export default function QuestionBankPage() {
                 Tambah Soal
               </Link>
             </div>
+          </div>
+
+          {/* Row 2: Filter Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center">
+            <select
+              value={lessonId}
+              onChange={(e) => {
+                setLessonId(e.target.value);
+                setPage(1);
+              }}
+              className="form-select col-span-2 sm:col-span-4 py-2"
+            >
+              <option value="">Semua Mapel</option>
+              {lessons.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.title}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={classroomId}
+              onChange={(e) => {
+                setClassroomId(e.target.value);
+                setPage(1);
+              }}
+              className="form-select col-span-2 sm:col-span-4 py-2"
+            >
+              <option value="">Semua Kelas</option>
+              <option value="general">Umum (Semua Kelas)</option>
+              {classrooms.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={typeFilter}
+              onChange={(e) => {
+                setTypeFilter(e.target.value);
+                setPage(1);
+              }}
+              className="form-select col-span-1 sm:col-span-2 py-2"
+            >
+              <option value="">Semua Tipe</option>
+              {Object.entries(TYPE_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={perPage}
+              onChange={(e) => {
+                setPerPage(Number(e.target.value));
+                setPage(1);
+              }}
+              className="form-select col-span-1 sm:col-span-2 py-2"
+            >
+              {[20, 25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} / hal
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

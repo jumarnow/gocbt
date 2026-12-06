@@ -1,5 +1,11 @@
 import RichHtmlMath from '../common/RichHtmlMath';
 
+function resolveQuestionImageSrc(image) {
+  if (!image) return '';
+  if (/^(https?:|blob:|data:|\/)/i.test(image)) return image;
+  return `/storage/questions/${image}`;
+}
+
 export default function AnswerOptions({ question, value, onChange }) {
   if (!question) return null;
 
@@ -34,7 +40,7 @@ export default function AnswerOptions({ question, value, onChange }) {
                 {opt.text && <RichHtmlMath html={opt.text} />}
                 {opt.image && (
                   <img
-                    src={`/storage/questions/${opt.image}`}
+                    src={resolveQuestionImageSrc(opt.image)}
                     alt={`Opsi ${letter}`}
                     className="mt-2 max-h-40 rounded-lg border border-surface-200"
                   />
@@ -84,7 +90,7 @@ export default function AnswerOptions({ question, value, onChange }) {
                 {opt.text && <RichHtmlMath html={opt.text} />}
                 {opt.image && (
                   <img
-                    src={`/storage/questions/${opt.image}`}
+                    src={resolveQuestionImageSrc(opt.image)}
                     alt={`Opsi ${letter}`}
                     className="mt-2 max-h-40 rounded-lg border border-surface-200"
                   />
