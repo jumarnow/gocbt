@@ -20,13 +20,8 @@ Sehingga di EasyPanel Anda hanya perlu membuat **2 service** dalam 1 project:
 ## 1. Persiapan Repository di GitHub
 
 1. Pastikan file sensitif tidak ikut ter-commit (sudah diatur di `.gitignore`, termasuk `backend/.env`, `backend/tmp/`, `frontend/node_modules/`, `backend/storage/questions/*`, `backend/storage/settings/*`).
-2. **Cek kompatibilitas versi Go di `Dockerfile`:**
-   - Saat ini `backend/go.mod` memakai `go 1.27.4`, sedangkan `Dockerfile` baris 10 memakai `FROM golang:1.23-alpine`.
-   - Jika saat build di VPS Go 1.23 tidak otomatis mengunduh toolchain `1.27.4` (atau ingin build lebih cepat tanpa download toolchain tambahan), ubah baris 10 `Dockerfile` sebelum push menjadi:
-     ```dockerfile
-     FROM golang:alpine AS backend-builder
-     ```
-     *(atau sesuaikan tag versi yang mendukung `go.mod`, misal `golang:1.27-alpine` apabila sudah tersedia di Docker Hub).*
+2. **Base image Go pada `Dockerfile`:**
+   - Stage `backend-builder` di [Dockerfile](Dockerfile) sudah menggunakan `FROM golang:alpine` dengan `ENV GOTOOLCHAIN=auto` agar kompatibel dengan versi Go pada `backend/go.mod`.
 3. Push seluruh source code ke GitHub (branch `main`):
    ```bash
    git status
@@ -148,6 +143,14 @@ Agar gambar soal, logo sekolah, dan gambar tanda tangan **tidak hilang saat rede
      - **Email:** `admin@admin.com`
      - **Password:** `password`
 5. **Segera ganti password admin** melalui menu **Dropdown Pengguna Kanan Atas → Profil Saya** setelah login pertama kali!
+
+### (Opsional) Mengisi Data Dummy Master & Soal
+
+Jika ingin langsung mengisi data contoh (5 mapel, 6 kelas, 4 guru, 18 peserta, dan 20 soal dari seluruh 6 tipe), buka tab **Console** pada service `cbt-app` di EasyPanel lalu jalankan:
+```sh
+/app/cbt-seed
+```
+Perintah ini **idempoten** (aman dijalankan ulang tanpa menduplikasi data yang sudah ada) dan otomatis membaca `DATABASE_URL` dari environment container.
 
 ---
 

@@ -13,7 +13,8 @@ WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /cbt-server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /cbt-server ./cmd/server \
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /cbt-seed ./cmd/seed
 
 # Stage 3: Minimal Alpine Runtime (~35MB)
 FROM alpine:3.21
@@ -21,6 +22,7 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=backend-builder /cbt-server /app/cbt-server
+COPY --from=backend-builder /cbt-seed /app/cbt-seed
 COPY --from=backend-builder /app/backend/storage/templates /app/storage/templates
 COPY --from=frontend-builder /app/frontend/dist /app/frontend_dist
 
