@@ -51,9 +51,20 @@ k6 run -e RAMP_JITTER_SEC=0 loadtest/k6_500_students.js
 ```
 
 ### D. Uji ke Server VPS / EasyPanel
-```bash
-k6 run -e BASE_URL=https://cbt.domainanda.com loadtest/k6_500_students.js
-```
+1. Pastikan container sudah di-deploy ulang dengan image terbaru (berisi `/app/cbt-loadseed`).
+2. Di tab **Console** service aplikasi di EasyPanel, siapkan 500 data uji:
+   ```sh
+   /app/cbt-loadseed -count 500 -token LOAD50
+   ```
+3. Jalankan `k6` dari MacBook Anda ke domain VPS:
+   ```bash
+   k6 run -e BASE_URL=https://cbt.domainanda.com -e VUS=500 -e RAMP_JITTER_SEC=15 loadtest/k6_500_students.js
+   ```
+4. Reset antar uji coba atau bersihkan kembali dari Console EasyPanel:
+   ```sh
+   /app/cbt-loadseed -reset -token LOAD50
+   /app/cbt-loadseed -cleanup
+   ```
 
 ---
 
