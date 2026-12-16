@@ -174,19 +174,19 @@ export default function SuperAdminDashboardPage() {
         })}
       </div>
 
-      {/* System CPU & RAM Monitor */}
+      {/* Compact Server Monitor Summary */}
       <section className="card p-6 mb-8" aria-labelledby="system-monitor-heading">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-surface-200">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-surface-200">
           <div>
             <h2 id="system-monitor-heading" className="text-lg font-bold text-surface-900">
-              Monitor Server (CPU &amp; RAM)
+              Monitor Server
             </h2>
             <p className="text-xs text-surface-500 mt-0.5">
-              Penggunaan resource host, proses backend Go, dan koneksi PostgreSQL secara langsung.
+              Ringkasan CPU, RAM, trafik jaringan host, dan pool database. Lihat detail proses di halaman Server Monitor.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-surface-700">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-surface-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={autoRefresh}
@@ -207,6 +207,9 @@ export default function SuperAdminDashboardPage() {
               />
               Segarkan
             </button>
+            <Link to="/superadmin/server-monitor" className="btn btn-primary btn-sm">
+              Buka Server Monitor &rarr;
+            </Link>
           </div>
         </div>
 
@@ -220,142 +223,91 @@ export default function SuperAdminDashboardPage() {
             </button>
           </div>
         ) : metricsLoading && !metrics ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-pulse">
-            <div className="h-32 rounded-xl bg-surface-100" />
-            <div className="h-32 rounded-xl bg-surface-100" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
+            <div className="h-20 rounded-xl bg-surface-100" />
+            <div className="h-20 rounded-xl bg-surface-100" />
+            <div className="h-20 rounded-xl bg-surface-100" />
+            <div className="h-20 rounded-xl bg-surface-100" />
           </div>
         ) : (
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* CPU Usage Card */}
-              <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center">
-                      <CpuChipIcon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-surface-900">Penggunaan CPU</p>
-                      <p className="text-xs text-surface-500">
-                        {metrics?.cpu?.cores_logical ?? '-'} logical core ({metrics?.cpu?.cores_physical ?? '-'} fisik)
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xl font-bold text-surface-900 tabular-nums">
-                    {cpuPct.toFixed(1)}%
-                  </span>
-                </div>
-
-                <div
-                  className="h-2.5 w-full rounded-full bg-surface-200 overflow-hidden"
-                  role="progressbar"
-                  aria-valuenow={Math.round(cpuPct)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label="Persentase penggunaan CPU"
-                >
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${usageBarColor(cpuPct)}`}
-                    style={{ width: `${cpuPct}%` }}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-surface-600 pt-1">
-                  <span>
-                    Load Avg:{' '}
-                    <strong className="text-surface-800 tabular-nums">
-                      {metrics?.cpu?.load_1 != null
-                        ? `${metrics.cpu.load_1} / ${metrics.cpu.load_5} / ${metrics.cpu.load_15}`
-                        : '-'}
-                    </strong>
-                  </span>
-                  <span>
-                    Proses CBT:{' '}
-                    <strong className="text-surface-800 tabular-nums">
-                      {Number(metrics?.process?.cpu_percent ?? 0).toFixed(1)}%
-                    </strong>
-                  </span>
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-surface-600">
+                  <CpuChipIcon className="w-4 h-4 text-primary-600" aria-hidden="true" />
+                  CPU Host
+                </span>
+                <span className="text-lg font-bold text-surface-900 tabular-nums">
+                  {cpuPct.toFixed(1)}%
+                </span>
               </div>
-
-              {/* RAM Usage Card */}
-              <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center">
-                      <CircleStackIcon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-surface-900">Penggunaan RAM</p>
-                      <p className="text-xs text-surface-500 tabular-nums">
-                        {formatBytes(metrics?.memory?.used_bytes)} / {formatBytes(metrics?.memory?.total_bytes)}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xl font-bold text-surface-900 tabular-nums">
-                    {memPct.toFixed(1)}%
-                  </span>
-                </div>
-
+              <div
+                className="h-2 w-full rounded-full bg-surface-200 overflow-hidden"
+                role="progressbar"
+                aria-valuenow={Math.round(cpuPct)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Persentase penggunaan CPU"
+              >
                 <div
-                  className="h-2.5 w-full rounded-full bg-surface-200 overflow-hidden"
-                  role="progressbar"
-                  aria-valuenow={Math.round(memPct)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label="Persentase penggunaan RAM"
-                >
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${usageBarColor(memPct)}`}
-                    style={{ width: `${memPct}%` }}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-surface-600 pt-1">
-                  <span>
-                    Tersedia:{' '}
-                    <strong className="text-surface-800 tabular-nums">
-                      {formatBytes(metrics?.memory?.available_bytes)}
-                    </strong>
-                  </span>
-                  <span>
-                    RSS / Heap:{' '}
-                    <strong className="text-surface-800 tabular-nums">
-                      {formatBytes(metrics?.process?.rss_bytes)} / {formatBytes(metrics?.process?.heap_alloc_bytes)}
-                    </strong>
-                  </span>
-                </div>
+                  className={`h-full rounded-full transition-all duration-300 ${usageBarColor(cpuPct)}`}
+                  style={{ width: `${cpuPct}%` }}
+                />
               </div>
+              <p className="text-xs text-surface-500 tabular-nums">
+                {metrics?.cpu?.cores_logical ?? '-'} logical core
+              </p>
             </div>
 
-            {/* Runtime & DB Pool Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">
-              <div className="rounded-lg border border-surface-200 px-3 py-2.5 bg-white">
-                <p className="text-surface-500">Sistem / Runtime</p>
-                <p className="font-semibold text-surface-900 mt-0.5 truncate">
-                  {metrics?.process?.os || '-'} / {metrics?.process?.arch || '-'} ({metrics?.process?.go_version || '-'})
-                </p>
+            <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-surface-600">
+                  <CircleStackIcon className="w-4 h-4 text-accent-600" aria-hidden="true" />
+                  RAM Host
+                </span>
+                <span className="text-lg font-bold text-surface-900 tabular-nums">
+                  {memPct.toFixed(1)}%
+                </span>
               </div>
-              <div className="rounded-lg border border-surface-200 px-3 py-2.5 bg-white">
-                <p className="text-surface-500">Uptime Server</p>
-                <p className="font-semibold text-surface-900 mt-0.5 tabular-nums">
-                  {formatUptime(metrics?.process?.uptime_seconds)}
-                </p>
+              <div
+                className="h-2 w-full rounded-full bg-surface-200 overflow-hidden"
+                role="progressbar"
+                aria-valuenow={Math.round(memPct)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Persentase penggunaan RAM"
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${usageBarColor(memPct)}`}
+                  style={{ width: `${memPct}%` }}
+                />
               </div>
-              <div className="rounded-lg border border-surface-200 px-3 py-2.5 bg-white">
-                <p className="text-surface-500">Goroutines</p>
-                <p className="font-semibold text-surface-900 mt-0.5 tabular-nums">
-                  {metrics?.process?.goroutines ?? 0} aktif (PID {metrics?.process?.pid ?? '-'})
-                </p>
-              </div>
-              <div className="rounded-lg border border-surface-200 px-3 py-2.5 bg-white">
-                <p className="text-surface-500">Pool PostgreSQL</p>
-                <p className="font-semibold text-surface-900 mt-0.5 tabular-nums">
-                  {metrics?.database
-                    ? `${metrics.database.acquired_conns} aktif / ${metrics.database.total_conns} total (maks ${metrics.database.max_conns})`
-                    : '-'}
-                </p>
-              </div>
+              <p className="text-xs text-surface-500 tabular-nums truncate">
+                {formatBytes(metrics?.memory?.used_bytes)} / {formatBytes(metrics?.memory?.total_bytes)}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-1.5">
+              <p className="text-xs font-semibold text-surface-600">Network Host (RX / TX)</p>
+              <p className="text-sm font-bold text-surface-900 tabular-nums">
+                {formatBytes(metrics?.network?.rx_bytes_per_sec)}/det &middot;{' '}
+                {formatBytes(metrics?.network?.tx_bytes_per_sec)}/det
+              </p>
+              <p className="text-xs text-surface-500 tabular-nums">
+                Total RX {formatBytes(metrics?.network?.bytes_recv)}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-surface-200 bg-surface-50/70 p-4 space-y-1.5">
+              <p className="text-xs font-semibold text-surface-600">Backend &amp; Pool DB</p>
+              <p className="text-sm font-bold text-surface-900 tabular-nums">
+                Uptime {formatUptime(metrics?.process?.uptime_seconds)}
+              </p>
+              <p className="text-xs text-surface-500 tabular-nums">
+                {metrics?.database
+                  ? `DB ${metrics.database.acquired_conns}/${metrics.database.total_conns} (maks ${metrics.database.max_conns})`
+                  : '-'}
+              </p>
             </div>
           </div>
         )}

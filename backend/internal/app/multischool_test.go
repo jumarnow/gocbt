@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -529,4 +530,111 @@ func TestSuperAdminLiveExamMonitoring(t *testing.T) {
 	require.Equal(t, "SMAN 1 Live", liveOut.Schools[0].SchoolName)
 	require.Equal(t, int64(1), liveOut.Schools[0].InProgressCount)
 	require.Equal(t, int64(1), liveOut.Schools[0].OnlineCount)
+}
+
+func TestSuperAdminServerMonitorProcesses(t *testing.T) {
+	srv, _ := setupTestServer(t)
+
+	code, res := doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+		"email": "superadmin@admin.com", "password": "password",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var saLogin struct{ Token string }
+	require.NoError(t, json.Unmarshal(res.Data, &saLogin))
+	saToken := saLogin.Token
+
+	// Create a non-superadmin user to check RBAC enforcement
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/superadmin/schools", saToken, map[string]any{
+		"name": "SMAN Monitor", "code": "MON-1", "is_active": true,
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var sc struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &sc))
+
+	doReq(t, http.MethodPost, srv.URL+"/api/superadmin/school-admins", saToken, map[string]any{
+		"school_id": sc.ID, "name": "Admin Monitor", "email": "adm@mon.sch.id",
+		"password": "password123", "password_confirmation": "password123",
+	})
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+		"email": "adm@mon.sch.id", "password": "password123",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var adminOut struct{ Token string }
+	require.NoError(t, json.Unmarshal(res.Data, &adminOut))
+
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/processes", adminOut.Token, nil)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// Verify /api/superadmin/system-metrics includes network & memory & cpu
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/system-metrics", saToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var metricsOut struct {
+		CPU struct {
+			CoresLogical int `json:"cores_logical"`
+		} `json:"cpu"`
+		Memory struct {
+			TotalBytes uint64 `json:"total_bytes"`
+		} `json:"memory"`
+		Network struct {
+			BytesRecv     uint64  `json:"bytes_recv"`
+			BytesSent     uint64  `json:"bytes_sent"`
+			RxBytesPerSec float64 `json:"rx_bytes_per_sec"`
+			TxBytesPerSec float64 `json:"tx_bytes_per_sec"`
+		} `json:"network"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &metricsOut))
+	require.Positive(t, metricsOut.CPU.CoresLogical)
+	require.Positive(t, metricsOut.Memory.TotalBytes)
+
+	// Verify /api/superadmin/processes across all 4 sort keys
+	type procItem struct {
+		PID            int32   `json:"pid"`
+		Name           string  `json:"name"`
+		CPUPercent     float64 `json:"cpu_percent"`
+		RSSBytes       uint64  `json:"rss_bytes"`
+		NetConnections int     `json:"net_connections"`
+	}
+	type procResp struct {
+		Total     int        `json:"total"`
+		Filtered  int        `json:"filtered"`
+		Returned  int        `json:"returned"`
+		Sort      string     `json:"sort"`
+		Order     string     `json:"order"`
+		Processes []procItem `json:"processes"`
+	}
+
+	for _, tc := range []struct {
+		sort  string
+		order string
+	}{
+		{"name", "asc"},
+		{"ram", "desc"},
+		{"cpu", "desc"},
+		{"network", "desc"},
+	} {
+		url := fmt.Sprintf("%s/api/superadmin/processes?sort=%s&order=%s&limit=25", srv.URL, tc.sort, tc.order)
+		code, res = doReq(t, http.MethodGet, url, saToken, nil)
+		require.Equal(t, http.StatusOK, code)
+
+		var out procResp
+		require.NoError(t, json.Unmarshal(res.Data, &out))
+		require.Equal(t, tc.sort, out.Sort)
+		require.Equal(t, tc.order, out.Order)
+		require.NotEmpty(t, out.Processes)
+		require.LessOrEqual(t, len(out.Processes), 25)
+
+		for i := 1; i < len(out.Processes); i++ {
+			prev, curr := out.Processes[i-1], out.Processes[i]
+			switch tc.sort {
+			case "name":
+				require.LessOrEqual(t, strings.ToLower(prev.Name), strings.ToLower(curr.Name))
+			case "ram":
+				require.GreaterOrEqual(t, prev.RSSBytes, curr.RSSBytes)
+			case "cpu":
+				require.GreaterOrEqual(t, prev.CPUPercent, curr.CPUPercent)
+			case "network":
+				require.GreaterOrEqual(t, prev.NetConnections, curr.NetConnections)
+			}
+		}
+	}
 }

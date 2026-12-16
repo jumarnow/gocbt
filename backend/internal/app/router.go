@@ -75,6 +75,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 				sa.Use(middleware.RequireRole("superadmin"))
 				sa.Get("/dashboard", superAdminHandler.Dashboard)
 				sa.Get("/system-metrics", superAdminHandler.SystemMetrics)
+				sa.Get("/processes", superAdminHandler.ListProcesses)
 				sa.Get("/live-exams", superAdminHandler.LiveExams)
 
 				sa.Get("/schools", superAdminHandler.ListSchools)

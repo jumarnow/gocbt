@@ -10,6 +10,7 @@ import {
   ClipboardDocumentListIcon,
   ClockIcon,
   SignalIcon,
+  CpuChipIcon,
   ChartBarIcon,
   IdentificationIcon,
   BuildingLibraryIcon,
@@ -75,6 +76,7 @@ export default function AdminLayout({ title, children }) {
           label: 'Pemantauan',
           items: [
             { name: 'Ujian Berlangsung', href: '/superadmin/live-exams', icon: SignalIcon },
+            { name: 'Server Monitor', href: '/superadmin/server-monitor', icon: CpuChipIcon },
           ],
         },
       ]

@@ -64,6 +64,33 @@ func (h *SuperAdminHandler) SystemMetrics(w http.ResponseWriter, r *http.Request
 	response.OK(w, "", metrics)
 }
 
+func (h *SuperAdminHandler) ListProcesses(w http.ResponseWriter, r *http.Request) {
+	if h.metricsSvc == nil {
+		response.Error(w, http.StatusInternalServerError, "Layanan metrik sistem belum tersedia.")
+		return
+	}
+	qParams := r.URL.Query()
+	sortBy := qParams.Get("sort")
+	sortDir := qParams.Get("order")
+	query := qParams.Get("q")
+
+	limit := 50
+	if rawLimit := strings.TrimSpace(qParams.Get("limit")); rawLimit != "" {
+		if strings.EqualFold(rawLimit, "all") {
+			limit = 0
+		} else if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed >= 0 {
+			limit = parsed
+		}
+	}
+
+	data, err := h.metricsSvc.CollectProcesses(r.Context(), sortBy, sortDir, query, limit)
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "Gagal memuat daftar proses server.")
+		return
+	}
+	response.OK(w, "", data)
+}
+
 func (h *SuperAdminHandler) LiveExams(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	data, err := h.repo.GetLiveExams(r.Context(), q)
