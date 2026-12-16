@@ -638,3 +638,115 @@ func TestSuperAdminServerMonitorProcesses(t *testing.T) {
 		}
 	}
 }
+
+func TestSuperAdminImpersonateAndStopImpersonation(t *testing.T) {
+	srv, _ := setupTestServer(t)
+
+	code, res := doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+		"email": "superadmin@admin.com", "password": "password",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var saLogin struct {
+		Token string `json:"token"`
+		User  struct {
+			ID int64 `json:"id"`
+		} `json:"user"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &saLogin))
+	saToken := saLogin.Token
+
+	// Stopping impersonation when not impersonating must fail
+	code, _ = doReq(t, http.MethodPost, srv.URL+"/api/auth/stop-impersonation", saToken, nil)
+	require.Equal(t, http.StatusBadRequest, code)
+
+	// Create school and school admin
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/superadmin/schools", saToken, map[string]any{
+		"name": "SMAN Impersonate", "code": "IMP-1", "is_active": true,
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var sc struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &sc))
+
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/superadmin/school-admins", saToken, map[string]any{
+		"school_id": sc.ID, "name": "Admin Impersonate", "email": "admin@imp.sch.id",
+		"password": "password123", "password_confirmation": "password123",
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var adm struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &adm))
+
+	// Normal school admin cannot impersonate
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+		"email": "admin@imp.sch.id", "password": "password123",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var admLogin struct{ Token string }
+	require.NoError(t, json.Unmarshal(res.Data, &admLogin))
+
+	code, _ = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/superadmin/school-admins/%d/impersonate", adm.ID), admLogin.Token, nil)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// Superadmin starts impersonation
+	code, res = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/superadmin/school-admins/%d/impersonate", adm.ID), saToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var impResp struct {
+		Token string `json:"token"`
+		User  struct {
+			ID               int64  `json:"id"`
+			Role             string `json:"role"`
+			SchoolID         *int64 `json:"school_id"`
+			Impersonating    bool   `json:"impersonating"`
+			ImpersonatorID   *int64 `json:"impersonator_id"`
+			ImpersonatorName string `json:"impersonator_name"`
+		} `json:"user"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &impResp))
+	require.NotEmpty(t, impResp.Token)
+	require.Equal(t, adm.ID, impResp.User.ID)
+	require.Equal(t, "admin", impResp.User.Role)
+	require.NotNil(t, impResp.User.SchoolID)
+	require.Equal(t, sc.ID, *impResp.User.SchoolID)
+	require.True(t, impResp.User.Impersonating)
+	require.NotNil(t, impResp.User.ImpersonatorID)
+	require.Equal(t, saLogin.User.ID, *impResp.User.ImpersonatorID)
+
+	// /api/auth/me retains impersonating status & school admin can access /api/admin/dashboard
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/auth/me", impResp.Token, nil)
+	require.Equal(t, http.StatusOK, code)
+	var meResp struct {
+		User struct {
+			Role          string `json:"role"`
+			Impersonating bool   `json:"impersonating"`
+		} `json:"user"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &meResp))
+	require.Equal(t, "admin", meResp.User.Role)
+	require.True(t, meResp.User.Impersonating)
+
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/admin/dashboard", impResp.Token, nil)
+	require.Equal(t, http.StatusOK, code)
+
+	// Impersonated token cannot access superadmin endpoints
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/schools", impResp.Token, nil)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// Stop impersonation restores superadmin access
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/auth/stop-impersonation", impResp.Token, nil)
+	require.Equal(t, http.StatusOK, code)
+	var stopResp struct {
+		Token string `json:"token"`
+		User  struct {
+			ID            int64  `json:"id"`
+			Role          string `json:"role"`
+			Impersonating bool   `json:"impersonating"`
+		} `json:"user"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &stopResp))
+	require.NotEmpty(t, stopResp.Token)
+	require.Equal(t, saLogin.User.ID, stopResp.User.ID)
+	require.Equal(t, "superadmin", stopResp.User.Role)
+	require.False(t, stopResp.User.Impersonating)
+
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/schools", stopResp.Token, nil)
+	require.Equal(t, http.StatusOK, code)
+}

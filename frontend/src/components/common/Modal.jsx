@@ -1,6 +1,16 @@
+import { useEffect } from 'react';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 
 export default function Modal({ open, onClose, title, maxWidth = 'max-w-lg', children }) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -9,6 +19,9 @@ export default function Modal({ open, onClose, title, maxWidth = 'max-w-lg', chi
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className={`bg-white rounded-2xl shadow-xl w-full ${maxWidth} overflow-hidden border border-surface-200`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -17,6 +30,7 @@ export default function Modal({ open, onClose, title, maxWidth = 'max-w-lg', chi
           <button
             type="button"
             onClick={onClose}
+            aria-label="Tutup dialog"
             className="p-1.5 rounded-lg text-surface-400 hover:text-surface-700 hover:bg-surface-100 transition-colors"
           >
             <XMarkIcon className="w-5 h-5" />

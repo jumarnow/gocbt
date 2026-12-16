@@ -37,6 +37,7 @@ export const useExamStore = create((set, get) => ({
   minTimeSubmit: 0,
   enableMinTimeSubmit: false,
   enableAutoBlock: false,
+  enableFullscreen: false,
   syncStatus: 'synced', // 'synced' | 'syncing' | 'error'
 
   hydrate: (payload, studentId) => {
@@ -75,6 +76,7 @@ export const useExamStore = create((set, get) => ({
       minTimeSubmit: payload.min_time_submit || 0,
       enableMinTimeSubmit: Boolean(payload.enable_min_time_submit),
       enableAutoBlock: Boolean(payload.enable_auto_block),
+      enableFullscreen: Boolean(payload.enable_fullscreen),
       syncStatus: Object.keys(dirtyIds).length > 0 ? 'error' : 'synced',
     });
 

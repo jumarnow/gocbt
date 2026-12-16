@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { authApi } from '../../api/endpoints';
 import {
   Squares2X2Icon,
   BookOpenIcon,
@@ -27,10 +30,12 @@ import { useAuthStore } from '../../stores/useAuthStore';
 export default function AdminLayout({ title, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
   const userMenuRef = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, publicSetting, logout } = useAuthStore();
+  const queryClient = useQueryClient();
+  const { user, publicSetting, setSession, logout } = useAuthStore();
   const appName = publicSetting?.app_name || 'YUME CBT';
 
   useEffect(() => {
@@ -144,6 +149,22 @@ export default function AdminLayout({ title, children }) {
     navigate('/login');
   };
 
+  const handleStopImpersonation = async () => {
+    if (stoppingImpersonation) return;
+    setStoppingImpersonation(true);
+    try {
+      const data = await authApi.stopImpersonation();
+      queryClient.clear();
+      setSession(data.token, data.user, data);
+      toast.success('Mode impersonasi dihentikan.');
+      navigate('/superadmin/school-admins');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Gagal menghentikan mode impersonasi.');
+    } finally {
+      setStoppingImpersonation(false);
+    }
+  };
+
   const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
 
   return (
@@ -250,6 +271,19 @@ export default function AdminLayout({ title, children }) {
           </div>
 
           <div className="flex items-center gap-3">
+            {user?.impersonating && (
+              <button
+                type="button"
+                onClick={handleStopImpersonation}
+                disabled={stoppingImpersonation}
+                title={`Kembali ke akun ${user.impersonator_name || 'Superadmin'}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-warning-50 text-warning-800 border border-warning-300 hover:bg-warning-100 transition-colors"
+              >
+                <ArrowLeftOnRectangleIcon className="w-4 h-4 text-warning-700" aria-hidden="true" />
+                <span>{stoppingImpersonation ? 'Menghentikan...' : 'Stop Impersonation'}</span>
+              </button>
+            )}
+
             <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-primary-50 text-primary-700 border border-primary-200 uppercase">
               {user?.role}
             </span>

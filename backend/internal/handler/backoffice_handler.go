@@ -686,6 +686,7 @@ func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 
 	enableAutoBlock := r.FormValue("enable_auto_block") == "true" || r.FormValue("enable_auto_block") == "1"
+	enableFullscreen := r.FormValue("enable_fullscreen") == "true" || r.FormValue("enable_fullscreen") == "1"
 	enableAutoRefresh := r.FormValue("enable_auto_refresh_token") == "true" || r.FormValue("enable_auto_refresh_token") == "1"
 	autoRefreshTime, _ := strconv.Atoi(r.FormValue("auto_refresh_token_time"))
 	if autoRefreshTime < 1 {
@@ -716,6 +717,7 @@ func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Reques
 	cur.EnableMinTimeSubmit = enableMin
 	cur.MinTimeSubmit = minTime
 	cur.EnableAutoBlock = enableAutoBlock
+	cur.EnableFullscreen = enableFullscreen
 	cur.EnableAutoRefreshToken = enableAutoRefresh
 	cur.AutoRefreshTokenTime = autoRefreshTime
 

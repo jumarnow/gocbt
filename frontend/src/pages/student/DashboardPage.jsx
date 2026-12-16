@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ExclamationTriangleIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import StudentLayout from '../../components/layout/StudentLayout';
+import ExamTokenModal from '../../components/exam/ExamTokenModal';
 import { studentApi } from '../../api/student.api';
 import { useAuthStore } from '../../stores/useAuthStore';
 
@@ -139,7 +140,19 @@ function DashboardSkeleton() {
 
 export default function StudentDashboardPage() {
   const { user, publicSetting } = useAuthStore();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [now, setNow] = useState(() => Date.now());
+  const [selectedExamGroupId, setSelectedExamGroupId] = useState(null);
+
+  useEffect(() => {
+    const verifyParam = searchParams.get('verify');
+    if (verifyParam) {
+      setSelectedExamGroupId(verifyParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete('verify');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const appName = publicSetting?.app_name || 'YUME CBT';
 
@@ -307,12 +320,13 @@ export default function StudentDashboardPage() {
                       <p className="mt-1.5 text-sm text-primary-100">{metaLine}</p>
                     </div>
 
-                    <Link
-                      to={`/student/exams/${exam_group.id}/confirm`}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedExamGroupId(exam_group.id)}
                       className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-warning-400 px-6 py-3 text-sm font-semibold text-surface-900 transition-colors hover:bg-warning-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                     >
                       {isInProgress ? 'Lanjutkan ujian' : 'Mulai ujian'}
-                    </Link>
+                    </button>
                   </div>
                 );
               })}
@@ -466,6 +480,12 @@ export default function StudentDashboardPage() {
           </div>
         </div>
       )}
+
+      <ExamTokenModal
+        examGroupId={selectedExamGroupId}
+        open={Boolean(selectedExamGroupId)}
+        onClose={() => setSelectedExamGroupId(null)}
+      />
     </StudentLayout>
   );
 }

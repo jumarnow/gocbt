@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cbt-backend/internal/config"
+	"cbt-backend/internal/middleware"
 	"cbt-backend/internal/repository"
 	"cbt-backend/internal/response"
 	"cbt-backend/internal/service"
@@ -22,6 +23,7 @@ type SuperAdminHandler struct {
 	cfg        *config.Config
 	repo       *repository.SuperAdminRepository
 	authRepo   *repository.AuthRepository
+	authSvc    *service.AuthService
 	subSvc     *service.SubscriptionService
 	metricsSvc *service.SystemMetricsService
 }
@@ -30,6 +32,7 @@ func NewSuperAdminHandler(
 	cfg *config.Config,
 	repo *repository.SuperAdminRepository,
 	authRepo *repository.AuthRepository,
+	authSvc *service.AuthService,
 	subSvc *service.SubscriptionService,
 	metricsSvc *service.SystemMetricsService,
 ) *SuperAdminHandler {
@@ -37,6 +40,7 @@ func NewSuperAdminHandler(
 		cfg:        cfg,
 		repo:       repo,
 		authRepo:   authRepo,
+		authSvc:    authSvc,
 		subSvc:     subSvc,
 		metricsSvc: metricsSvc,
 	}
@@ -475,4 +479,37 @@ func (h *SuperAdminHandler) DeleteSchoolAdmin(w http.ResponseWriter, r *http.Req
 		return
 	}
 	response.OK(w, "Administrator sekolah berhasil dihapus.", nil)
+}
+
+func (h *SuperAdminHandler) ImpersonateSchoolAdmin(w http.ResponseWriter, r *http.Request) {
+	subject := middleware.SubjectFromContext(r.Context())
+	if subject == nil || subject.Role != "superadmin" || subject.Impersonating {
+		response.Error(w, http.StatusForbidden, "Hanya superadmin aktif yang dapat melakukan impersonasi.")
+		return
+	}
+
+	targetID, ok := parseIDParam(r, "id")
+	if !ok {
+		response.Error(w, http.StatusBadRequest, "ID administrator sekolah tidak valid.")
+		return
+	}
+
+	token, impersonated, err := h.authSvc.ImpersonateSchoolAdmin(r.Context(), subject.ID, targetID)
+	if err != nil {
+		if errors.Is(err, service.ErrImpersonateTarget) {
+			response.Error(w, http.StatusNotFound, "Administrator sekolah tidak ditemukan.")
+			return
+		}
+		if errors.Is(err, service.ErrSchoolInactive) {
+			response.Error(w, http.StatusForbidden, "Sekolah administrator ini sedang nonaktif.", "SCHOOL_INACTIVE")
+			return
+		}
+		response.Error(w, http.StatusInternalServerError, "Gagal memulai sesi impersonasi.")
+		return
+	}
+
+	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, impersonated)
+
+	setAuthCookie(w, token)
+	response.OK(w, "Berhasil masuk sebagai administrator sekolah.", payload)
 }

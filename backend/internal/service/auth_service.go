@@ -22,14 +22,16 @@ var (
 	ErrSessionMismatch    = errors.New("session invalidated by another device")
 	ErrEmailTaken         = errors.New("email already taken")
 	ErrSchoolInactive     = errors.New("school is inactive")
+	ErrImpersonateTarget  = errors.New("invalid impersonation target")
 )
 
 type JWTClaims struct {
-	SubjectType string `json:"sub_type"` // "user" | "student"
-	UserID      int64  `json:"uid"`
-	SchoolID    *int64 `json:"school_id,omitempty"`
-	Role        string `json:"role"` // "superadmin" | "admin" | "guru" | "student"
-	SessionID   string `json:"sid,omitempty"`
+	SubjectType    string `json:"sub_type"` // "user" | "student"
+	UserID         int64  `json:"uid"`
+	SchoolID       *int64 `json:"school_id,omitempty"`
+	Role           string `json:"role"` // "superadmin" | "admin" | "guru" | "student"
+	SessionID      string `json:"sid,omitempty"`
+	ImpersonatorID *int64 `json:"imp_uid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -75,7 +77,7 @@ func (s *AuthService) LoginStaff(ctx context.Context, email, password string) (s
 		}
 	}
 
-	token, err := s.signToken("user", user.ID, user.SchoolID, user.Role, "")
+	token, err := s.signToken("user", user.ID, user.SchoolID, user.Role, "", nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -118,7 +120,7 @@ func (s *AuthService) LoginStudent(ctx context.Context, nisn, password string) (
 	s.cache.Set(studentSessionCacheKey(student.ID), sid, 2*time.Minute)
 
 	schoolID := student.SchoolID
-	token, err := s.signToken("student", student.ID, &schoolID, "student", sid)
+	token, err := s.signToken("student", student.ID, &schoolID, "student", sid, nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -199,7 +201,7 @@ func (s *AuthService) VerifyToken(ctx context.Context, tokenStr string) (*domain
 		}
 	}
 
-	return &domain.AuthSubject{
+	subject := &domain.AuthSubject{
 		Type:      "user",
 		ID:        user.ID,
 		SchoolID:  user.SchoolID,
@@ -208,7 +210,80 @@ func (s *AuthService) VerifyToken(ctx context.Context, tokenStr string) (*domain
 		Email:     user.Email,
 		LessonIDs: lessonIDs,
 		School:    user.School,
-	}, nil
+	}
+
+	if claims.ImpersonatorID != nil && *claims.ImpersonatorID > 0 {
+		impersonator, err := s.repo.FindUserByID(ctx, *claims.ImpersonatorID)
+		if err != nil || impersonator.Role != "superadmin" {
+			return nil, ErrInvalidCredentials
+		}
+		impID := impersonator.ID
+		subject.Impersonating = true
+		subject.ImpersonatorID = &impID
+		subject.ImpersonatorName = impersonator.Name
+	}
+
+	return subject, nil
+}
+
+// ImpersonateSchoolAdmin issues an admin-scoped JWT carrying the verified superadmin impersonator ID.
+func (s *AuthService) ImpersonateSchoolAdmin(ctx context.Context, impersonatorID, targetUserID int64) (string, *domain.AuthSubject, error) {
+	impersonator, err := s.repo.FindUserByID(ctx, impersonatorID)
+	if err != nil || impersonator.Role != "superadmin" {
+		return "", nil, ErrInvalidCredentials
+	}
+
+	target, err := s.repo.FindUserByID(ctx, targetUserID)
+	if err != nil || target.Role != "admin" || target.SchoolID == nil {
+		return "", nil, ErrImpersonateTarget
+	}
+	if target.School == nil || !target.School.IsActive {
+		return "", nil, ErrSchoolInactive
+	}
+
+	impID := impersonator.ID
+	token, err := s.signToken("user", target.ID, target.SchoolID, target.Role, "", &impID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	subject := &domain.AuthSubject{
+		Type:             "user",
+		ID:               target.ID,
+		SchoolID:         target.SchoolID,
+		Name:             target.Name,
+		Role:             target.Role,
+		Email:            target.Email,
+		School:           target.School,
+		Impersonating:    true,
+		ImpersonatorID:   &impID,
+		ImpersonatorName: impersonator.Name,
+	}
+	return token, subject, nil
+}
+
+// StopImpersonation restores a fresh non-impersonating superadmin JWT for the verified impersonator.
+func (s *AuthService) StopImpersonation(ctx context.Context, impersonatorID int64) (string, *domain.AuthSubject, error) {
+	impersonator, err := s.repo.FindUserByID(ctx, impersonatorID)
+	if err != nil || impersonator.Role != "superadmin" {
+		return "", nil, ErrInvalidCredentials
+	}
+
+	token, err := s.signToken("user", impersonator.ID, impersonator.SchoolID, impersonator.Role, "", nil)
+	if err != nil {
+		return "", nil, err
+	}
+
+	subject := &domain.AuthSubject{
+		Type:     "user",
+		ID:       impersonator.ID,
+		SchoolID: impersonator.SchoolID,
+		Name:     impersonator.Name,
+		Role:     impersonator.Role,
+		Email:    impersonator.Email,
+		School:   impersonator.School,
+	}
+	return token, subject, nil
 }
 
 func (s *AuthService) verifyStudentSession(ctx context.Context, studentID int64, claimSID string) error {
@@ -265,14 +340,15 @@ func (s *AuthService) GetSchoolPublicSetting(ctx context.Context, schoolID int64
 	return s.repo.GetSchoolPublicSetting(ctx, schoolID)
 }
 
-func (s *AuthService) signToken(subjectType string, uid int64, schoolID *int64, role, sessionID string) (string, error) {
+func (s *AuthService) signToken(subjectType string, uid int64, schoolID *int64, role, sessionID string, impersonatorID *int64) (string, error) {
 	now := time.Now()
 	claims := JWTClaims{
-		SubjectType: subjectType,
-		UserID:      uid,
-		SchoolID:    schoolID,
-		Role:        role,
-		SessionID:   sessionID,
+		SubjectType:    subjectType,
+		UserID:         uid,
+		SchoolID:       schoolID,
+		Role:           role,
+		SessionID:      sessionID,
+		ImpersonatorID: impersonatorID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Duration(s.cfg.JWTExpiresHours) * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(now),

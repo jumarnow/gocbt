@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ArrowsPointingOutIcon,
   BookmarkIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   PaperAirplaneIcon,
+  ShieldExclamationIcon,
 } from '@heroicons/react/24/outline';
 import { BookmarkIcon as BookmarkSolidIcon } from '@heroicons/react/24/solid';
 import { toast } from 'sonner';
@@ -20,6 +22,7 @@ import SyncIndicator from '../../components/exam/SyncIndicator';
 import QuestionGrid from '../../components/exam/QuestionGrid';
 import AnswerOptions from '../../components/exam/AnswerOptions';
 import CheatWarningModal from '../../components/exam/CheatWarningModal';
+import { requestDocumentFullscreen } from '../../utils/fullscreen';
 
 const TYPE_LABELS = {
   pg: 'Pilihan Ganda',
@@ -38,6 +41,7 @@ export default function ExamWorkspacePage() {
   const [loading, setLoading] = useState(true);
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [fsRetryError, setFsRetryError] = useState('');
 
   const {
     exam,
@@ -46,6 +50,7 @@ export default function ExamWorkspacePage() {
     markedQuestions,
     activeIndex,
     remainingMs,
+    enableFullscreen,
     hydrate,
     setAnswer,
     toggleMark,
@@ -68,7 +73,7 @@ export default function ExamWorkspacePage() {
         if (code === 'EXAM_ENDED') {
           navigate(`/student/exams/${id}/result`, { replace: true });
         } else if (code === 'EXAM_NOT_STARTED') {
-          navigate(`/student/exams/${id}/confirm`, { replace: true });
+          navigate(`/student/dashboard?verify=${id}`, { replace: true });
         } else {
           toast.error(err.response?.data?.message || 'Tidak dapat membuka lembar ujian.');
           navigate('/student/dashboard', { replace: true });
@@ -95,11 +100,27 @@ export default function ExamWorkspacePage() {
     return () => window.removeEventListener('cbt:exam-blocked', handleBlocked);
   }, [handleBlocked]);
 
-  const { showWarningModal, setShowWarningModal, warningMessage, leaveCount } = useAntiCheat(
-    id,
-    !loading,
-    handleBlocked
-  );
+  const {
+    showWarningModal,
+    setShowWarningModal,
+    warningMessage,
+    leaveCount,
+    needsFullscreen,
+  } = useAntiCheat(id, !loading, handleBlocked, enableFullscreen);
+
+  const handleReenterFullscreen = async () => {
+    setFsRetryError('');
+    try {
+      const ok = await requestDocumentFullscreen();
+      if (!ok) {
+        setFsRetryError('Gagal masuk ke mode full-screen. Izinkan full-screen pada browser.');
+        return;
+      }
+      setShowWarningModal(false);
+    } catch (err) {
+      setFsRetryError(err?.message || 'Browser menolak permintaan mode full-screen.');
+    }
+  };
 
   const handleEndExam = useCallback(async () => {
     setSubmitting(true);
@@ -353,11 +374,56 @@ export default function ExamWorkspacePage() {
       </Modal>
 
       <CheatWarningModal
-        open={showWarningModal}
+        open={showWarningModal && !needsFullscreen}
         message={warningMessage}
         leaveCount={leaveCount}
         onClose={() => setShowWarningModal(false)}
       />
+
+      {needsFullscreen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fullscreen-required-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-surface-900/90 backdrop-blur-sm p-4"
+        >
+          <div className="card p-7 max-w-md w-full text-center space-y-5">
+            <div className="w-14 h-14 bg-warning-100 text-warning-700 rounded-full flex items-center justify-center mx-auto">
+              {leaveCount > 0 ? (
+                <ShieldExclamationIcon className="w-8 h-8" aria-hidden="true" />
+              ) : (
+                <ArrowsPointingOutIcon className="w-8 h-8" aria-hidden="true" />
+              )}
+            </div>
+            <div className="space-y-2">
+              <h2 id="fullscreen-required-title" className="text-xl font-bold text-surface-900">
+                Mode Full-Screen Diperlukan
+              </h2>
+              <p className="text-sm text-surface-600">
+                {warningMessage || 'Ujian ini mewajibkan Anda berada dalam mode layar penuh (full-screen).'}
+              </p>
+              {leaveCount > 0 && (
+                <p className="inline-flex px-3 py-1 rounded-full text-xs font-semibold bg-danger-50 text-danger-700 border border-danger-200">
+                  Pelanggaran tercatat: {leaveCount}x
+                </p>
+              )}
+            </div>
+            {fsRetryError && (
+              <p role="alert" className="text-sm text-danger-600 font-medium">
+                {fsRetryError}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={handleReenterFullscreen}
+              className="btn btn-primary w-full py-3"
+            >
+              <ArrowsPointingOutIcon className="w-5 h-5" aria-hidden="true" />
+              <span>Aktifkan Kembali Full-Screen</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

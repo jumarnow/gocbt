@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -94,19 +95,35 @@ func (h *AuthHandler) StaffLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, subject)
+	setAuthCookie(w, token)
+	response.OK(w, "Login berhasil.", payload)
+}
+
+func buildAuthSessionPayload(
+	ctx context.Context,
+	cfg *config.Config,
+	authSvc *service.AuthService,
+	subSvc *service.SubscriptionService,
+	token string,
+	subject *domain.AuthSubject,
+) map[string]any {
 	payload := map[string]any{
 		"token": token,
 		"user":  subject,
 	}
-	if subject.SchoolID != nil {
-		if schoolSetting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), *subject.SchoolID); err == nil {
+	if subject != nil && subject.SchoolID != nil {
+		if schoolSetting, err := authSvc.GetSchoolPublicSetting(ctx, *subject.SchoolID); err == nil {
 			payload["school_setting"] = schoolSetting
+		} else {
+			payload["school_setting"] = &domain.PublicSetting{AppName: cfg.AppName}
 		}
-		payload["license"] = h.subSvc.GetSchoolLicenseInfo(r.Context(), *subject.SchoolID)
+		payload["license"] = subSvc.GetSchoolLicenseInfo(ctx, *subject.SchoolID)
+	} else {
+		payload["license"] = nil
+		payload["school_setting"] = &domain.PublicSetting{AppName: cfg.AppName}
 	}
-
-	setAuthCookie(w, token)
-	response.OK(w, "Login berhasil.", payload)
+	return payload
 }
 
 func (h *AuthHandler) StudentLogin(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +184,24 @@ func (h *AuthHandler) StudentLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	clearAuthCookie(w)
 	response.OK(w, "Logout siswa berhasil.", nil)
+}
+
+func (h *AuthHandler) StopImpersonation(w http.ResponseWriter, r *http.Request) {
+	subject := middleware.SubjectFromContext(r.Context())
+	if subject == nil || !subject.Impersonating || subject.ImpersonatorID == nil {
+		response.Error(w, http.StatusBadRequest, "Tidak sedang dalam mode impersonasi.")
+		return
+	}
+
+	token, restored, err := h.authSvc.StopImpersonation(r.Context(), *subject.ImpersonatorID)
+	if err != nil {
+		response.Error(w, http.StatusUnauthorized, "Sesi impersonasi tidak valid.")
+		return
+	}
+
+	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, restored)
+	setAuthCookie(w, token)
+	response.OK(w, "Mode impersonasi dihentikan.", payload)
 }
 
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {

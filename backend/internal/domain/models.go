@@ -83,6 +83,7 @@ type Setting struct {
 	EnableMinTimeSubmit    bool            `json:"enable_min_time_submit"`
 	MinTimeSubmit          int             `json:"min_time_submit"`
 	EnableAutoBlock        bool            `json:"enable_auto_block"`
+	EnableFullscreen       bool            `json:"enable_fullscreen"`
 	EnableAutoRefreshToken bool            `json:"enable_auto_refresh_token"`
 	AutoRefreshTokenTime   int             `json:"auto_refresh_token_time"`
 	ExamCardSettings       json.RawMessage `json:"exam_card_settings,omitempty"`
@@ -108,14 +109,17 @@ type LicenseInfo struct {
 }
 
 type AuthSubject struct {
-	Type      string         `json:"type"` // "user" | "student"
-	ID        int64          `json:"id"`
-	SchoolID  *int64         `json:"school_id,omitempty"`
-	Name      string         `json:"name"`
-	Role      string         `json:"role"` // "superadmin" | "admin" | "guru" | "student"
-	Email     string         `json:"email,omitempty"`
-	NISN      string         `json:"nisn,omitempty"`
-	SessionID string         `json:"-"`
-	LessonIDs []int64        `json:"lesson_ids,omitempty"`
-	School    *SchoolSummary `json:"school,omitempty"`
+	Type             string         `json:"type"` // "user" | "student"
+	ID               int64          `json:"id"`
+	SchoolID         *int64         `json:"school_id,omitempty"`
+	Name             string         `json:"name"`
+	Role             string         `json:"role"` // "superadmin" | "admin" | "guru" | "student"
+	Email            string         `json:"email,omitempty"`
+	NISN             string         `json:"nisn,omitempty"`
+	SessionID        string         `json:"-"`
+	LessonIDs        []int64        `json:"lesson_ids,omitempty"`
+	School           *SchoolSummary `json:"school,omitempty"`
+	Impersonating    bool           `json:"impersonating,omitempty"`
+	ImpersonatorID   *int64         `json:"impersonator_id,omitempty"`
+	ImpersonatorName string         `json:"impersonator_name,omitempty"`
 }

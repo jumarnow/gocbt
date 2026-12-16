@@ -1,16 +1,19 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   PlusIcon,
   PencilSquareIcon,
   TrashIcon,
   MagnifyingGlassIcon,
+  ArrowRightOnRectangleIcon,
 } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
 import AdminLayout from '../../components/layout/AdminLayout';
 import Modal from '../../components/common/Modal';
 import Pagination from '../../components/common/Pagination';
 import { superadminApi } from '../../api/endpoints';
+import { useAuthStore } from '../../stores/useAuthStore';
 
 const INITIAL_FORM = {
   school_id: '',
@@ -21,7 +24,9 @@ const INITIAL_FORM = {
 };
 
 export default function SchoolAdminsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const setSession = useAuthStore((s) => s.setSession);
 
   const [q, setQ] = useState('');
   const [schoolFilter, setSchoolFilter] = useState('');
@@ -85,6 +90,17 @@ export default function SchoolAdminsPage() {
       setDeleteTarget(null);
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Gagal menghapus.'),
+  });
+
+  const impersonateMutation = useMutation({
+    mutationFn: (item) => superadminApi.impersonateSchoolAdmin(item.id),
+    onSuccess: (data, item) => {
+      queryClient.clear();
+      setSession(data.token, data.user, data);
+      toast.success(`Masuk sebagai ${data.user?.name || item.name}.`);
+      navigate('/admin/dashboard');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Gagal melakukan impersonasi.'),
   });
 
   const openCreate = () => {
@@ -180,7 +196,7 @@ export default function SchoolAdminsPage() {
                 <th className="px-4 py-3 font-semibold">Nama</th>
                 <th className="px-4 py-3 font-semibold">Email</th>
                 <th className="px-4 py-3 font-semibold">Sekolah</th>
-                <th className="px-4 py-3 font-semibold text-right w-32">Aksi</th>
+                <th className="px-4 py-3 font-semibold text-right w-56">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-100">
@@ -209,25 +225,38 @@ export default function SchoolAdminsPage() {
                         {item.school?.name || `Sekolah #${item.school_id}`}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(item)}
-                        className="btn btn-outline btn-sm px-2.5"
-                        title="Edit"
-                        aria-label={`Edit ${item.name}`}
-                      >
-                        <PencilSquareIcon className="w-4 h-4 text-primary-600" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(item)}
-                        className="btn btn-outline btn-sm px-2.5"
-                        title="Hapus"
-                        aria-label={`Hapus ${item.name}`}
-                      >
-                        <TrashIcon className="w-4 h-4 text-danger-600" aria-hidden="true" />
-                      </button>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => impersonateMutation.mutate(item)}
+                          disabled={impersonateMutation.isPending}
+                          className="btn btn-outline btn-sm px-2.5 text-primary-700 border-primary-200 hover:bg-primary-50"
+                          title={`Masuk sebagai ${item.name}`}
+                          aria-label={`Impersonate ${item.name}`}
+                        >
+                          <ArrowRightOnRectangleIcon className="w-4 h-4" aria-hidden="true" />
+                          <span>Impersonate</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(item)}
+                          className="btn btn-outline btn-sm px-2.5"
+                          title="Edit"
+                          aria-label={`Edit ${item.name}`}
+                        >
+                          <PencilSquareIcon className="w-4 h-4 text-primary-600" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          className="btn btn-outline btn-sm px-2.5"
+                          title="Hapus"
+                          aria-label={`Hapus ${item.name}`}
+                        >
+                          <TrashIcon className="w-4 h-4 text-danger-600" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

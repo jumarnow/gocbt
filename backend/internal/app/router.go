@@ -39,7 +39,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	examHandler := handler.NewExamHandler(cfg, examRepo)
 	studentExamHandler := handler.NewStudentExamHandler(studentExamRepo)
 	backofficeHandler := handler.NewBackofficeHandler(cfg, backofficeRepo, examRepo, studentExamRepo, masterRepo, subSvc, storageSvc)
-	superAdminHandler := handler.NewSuperAdminHandler(cfg, superAdminRepo, authRepo, subSvc, metricsSvc)
+	superAdminHandler := handler.NewSuperAdminHandler(cfg, superAdminRepo, authRepo, authSvc, subSvc, metricsSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RealIP)
@@ -68,6 +68,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 			protected.Use(middleware.SubscriptionGuard(subSvc))
 
 			protected.Get("/auth/me", authHandler.Me)
+			protected.Post("/auth/stop-impersonation", authHandler.StopImpersonation)
 			protected.Put("/profile", authHandler.UpdateProfile)
 
 			// Back-Office Superadmin endpoints
@@ -89,6 +90,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 				sa.Post("/school-admins", superAdminHandler.CreateSchoolAdmin)
 				sa.Put("/school-admins/{id}", superAdminHandler.UpdateSchoolAdmin)
 				sa.Delete("/school-admins/{id}", superAdminHandler.DeleteSchoolAdmin)
+				sa.Post("/school-admins/{id}/impersonate", superAdminHandler.ImpersonateSchoolAdmin)
 			})
 
 			// Editor inline image upload (Admin & Guru)

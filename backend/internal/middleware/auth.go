@@ -104,7 +104,7 @@ func SubscriptionGuard(subSvc *service.SubscriptionService) func(http.Handler) h
 
 			schoolID := *subject.SchoolID
 			if !subSvc.IsSchoolActive(r.Context(), schoolID) {
-				if r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/student/logout" {
+				if r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/stop-impersonation" || r.URL.Path == "/api/student/logout" {
 					next.ServeHTTP(w, r)
 					return
 				}

@@ -73,6 +73,7 @@ func (h *StudentExamHandler) Confirmation(w http.ResponseWriter, r *http.Request
 		"enable_min_time_submit": settings.EnableMinTimeSubmit,
 		"min_time_submit":        settings.MinTimeSubmit,
 		"enable_auto_block":      settings.EnableAutoBlock,
+		"enable_fullscreen":      settings.EnableFullscreen,
 	})
 }
 
@@ -117,9 +118,17 @@ func (h *StudentExamHandler) StartExam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	enableFullscreen := false
+	if subject.SchoolID != nil {
+		if settings, sErr := h.repo.GetRuntimeSettings(r.Context(), *subject.SchoolID); sErr == nil && settings != nil {
+			enableFullscreen = settings.EnableFullscreen
+		}
+	}
+
 	response.OK(w, "Ujian dimulai.", map[string]any{
-		"grade":         grade,
-		"exam_group_id": examGroupID,
+		"grade":             grade,
+		"exam_group_id":     examGroupID,
+		"enable_fullscreen": enableFullscreen,
 	})
 }
 

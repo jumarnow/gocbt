@@ -17,6 +17,7 @@ export default function SettingsPage() {
     enable_min_time_submit: false,
     min_time_submit: 0,
     enable_auto_block: false,
+    enable_fullscreen: false,
     enable_auto_refresh_token: false,
     auto_refresh_token_time: 15,
   });
@@ -36,6 +37,7 @@ export default function SettingsPage() {
       enable_min_time_submit: Boolean(setting.enable_min_time_submit),
       min_time_submit: setting.min_time_submit ?? 0,
       enable_auto_block: Boolean(setting.enable_auto_block),
+      enable_fullscreen: Boolean(setting.enable_fullscreen),
       enable_auto_refresh_token: Boolean(setting.enable_auto_refresh_token),
       auto_refresh_token_time: setting.auto_refresh_token_time ?? 15,
     });
@@ -48,6 +50,7 @@ export default function SettingsPage() {
       fd.append('enable_min_time_submit', form.enable_min_time_submit ? '1' : '0');
       fd.append('min_time_submit', String(form.min_time_submit || 0));
       fd.append('enable_auto_block', form.enable_auto_block ? '1' : '0');
+      fd.append('enable_fullscreen', form.enable_fullscreen ? '1' : '0');
       fd.append('enable_auto_refresh_token', form.enable_auto_refresh_token ? '1' : '0');
       fd.append('auto_refresh_token_time', String(form.auto_refresh_token_time || 15));
       if (logoFile) fd.append('app_logo', logoFile);
@@ -147,6 +150,20 @@ export default function SettingsPage() {
               />
               Blokir Otomatis Jika Siswa Meninggalkan Halaman Ujian (Anti-Cheat)
             </label>
+
+            <div>
+              <label className="flex items-center gap-2 text-sm font-medium text-surface-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.enable_fullscreen}
+                  onChange={(e) => setForm({ ...form, enable_fullscreen: e.target.checked })}
+                />
+                Wajibkan Mode Layar Penuh (Full-Screen) Saat Ujian
+              </label>
+              <p className="text-xs text-surface-500 mt-1 ml-6">
+                Setelah verifikasi token, siswa diarahkan ke halaman aktivasi full-screen sebelum masuk lembar ujian. Keluar dari full-screen dihitung sebagai pelanggaran.
+              </p>
+            </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <label className="inline-flex items-center gap-2 text-sm font-medium text-surface-800 cursor-pointer">

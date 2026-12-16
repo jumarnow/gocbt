@@ -175,22 +175,44 @@ func TestMilestone3StudentExamFlow(t *testing.T) {
 	require.Len(t, dash, 1)
 	egID := dash[0].ExamGroup.ID
 
-	// 2. Wrong token fails, correct token starts exam
+	// 2. Wrong token fails, correct token starts exam (verify enable_fullscreen propagation)
+	code, res = doReq(t, http.MethodGet, srv.URL+fmt.Sprintf("/api/student/exams/%d/confirmation", egID), studentToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var confirmOut struct {
+		EnableFullscreen bool `json:"enable_fullscreen"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &confirmOut))
+	require.False(t, confirmOut.EnableFullscreen)
+
+	_, err := pool.Exec(ctx, `UPDATE settings SET enable_fullscreen = TRUE`)
+	require.NoError(t, err)
+
+	code, res = doReq(t, http.MethodGet, srv.URL+fmt.Sprintf("/api/student/exams/%d/confirmation", egID), studentToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	require.NoError(t, json.Unmarshal(res.Data, &confirmOut))
+	require.True(t, confirmOut.EnableFullscreen)
+
 	code, _ = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/student/exams/%d/start", egID), studentToken, map[string]string{
 		"token": "WRONG1",
 	})
 	require.Equal(t, http.StatusUnprocessableEntity, code)
 
-	code, _ = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/student/exams/%d/start", egID), studentToken, map[string]string{
+	code, res = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/student/exams/%d/start", egID), studentToken, map[string]string{
 		"token": sess.Token,
 	})
 	require.Equal(t, http.StatusOK, code)
+	var startOut struct {
+		EnableFullscreen bool `json:"enable_fullscreen"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &startOut))
+	require.True(t, startOut.EnableFullscreen)
 
-	// 3. One-time hydration workspace (verify answer keys NOT exposed, premises/responses present)
+	// 3. One-time hydration workspace (verify answer keys NOT exposed, premises/responses present, enable_fullscreen propagated)
 	code, res = doReq(t, http.MethodGet, srv.URL+fmt.Sprintf("/api/student/exams/%d/workspace", egID), studentToken, nil)
 	require.Equal(t, http.StatusOK, code)
 	require.NotContains(t, string(res.Data), `"answer":`)
 	require.Contains(t, string(res.Data), `"premises"`)
+	require.Contains(t, string(res.Data), `"enable_fullscreen":true`)
 
 	// 4. Sync batch answers (3 right, 1 wrong -> expected grade = 75.0)
 	code, res = doReq(t, http.MethodPost, srv.URL+"/api/student/exams/sync", studentToken, map[string]any{
@@ -214,7 +236,7 @@ func TestMilestone3StudentExamFlow(t *testing.T) {
 	require.Equal(t, 4, syncOut.SyncedCount)
 
 	// 5. Anti-cheat leave with auto-block enabled, then verify blocked & unblock
-	_, err := pool.Exec(ctx, `UPDATE settings SET enable_auto_block = TRUE`)
+	_, err = pool.Exec(ctx, `UPDATE settings SET enable_auto_block = TRUE`)
 	require.NoError(t, err)
 
 	code, res = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/student/exams/%d/leave", egID), studentToken, map[string]any{

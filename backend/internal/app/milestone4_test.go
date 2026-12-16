@@ -205,6 +205,7 @@ func TestMilestone4ReportsMonitoringCardsAndSettings(t *testing.T) {
 	smw := multipart.NewWriter(&sBuf)
 	_ = smw.WriteField("app_name", "SMAN 1 YUME")
 	_ = smw.WriteField("enable_auto_block", "1")
+	_ = smw.WriteField("enable_fullscreen", "1")
 	_ = smw.Close()
 	sReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/settings", &sBuf)
 	sReq.Header.Set("Content-Type", smw.FormDataContentType())
@@ -213,6 +214,16 @@ func TestMilestone4ReportsMonitoringCardsAndSettings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, sResp.StatusCode)
 	_ = sResp.Body.Close()
+
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/admin/settings", adminToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var settingOut struct {
+		EnableAutoBlock  bool `json:"enable_auto_block"`
+		EnableFullscreen bool `json:"enable_fullscreen"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &settingOut))
+	require.True(t, settingOut.EnableAutoBlock)
+	require.True(t, settingOut.EnableFullscreen)
 
 	// Wrong PIN rejected
 	code, _ = doReq(t, http.MethodPost, srv.URL+"/api/admin/settings/reset-data", adminToken, map[string]string{"pin": "0000"})

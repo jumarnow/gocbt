@@ -7,6 +7,7 @@ export const authApi = {
   studentLogin: (payload) => api.post('/student/login', payload).then((r) => r.data.data),
   logoutStaff: () => api.post('/auth/logout'),
   logoutStudent: () => api.post('/student/logout'),
+  stopImpersonation: () => api.post('/auth/stop-impersonation').then((r) => r.data.data),
   me: () => api.get('/auth/me').then((r) => r.data.data),
   updateProfile: (payload) => api.put('/profile', payload).then((r) => r.data),
 };
@@ -70,6 +71,8 @@ export const superadminApi = {
   updateSchoolAdmin: (id, payload) =>
     api.put(`/superadmin/school-admins/${id}`, payload).then((r) => r.data),
   deleteSchoolAdmin: (id) => api.delete(`/superadmin/school-admins/${id}`).then((r) => r.data),
+  impersonateSchoolAdmin: (id) =>
+    api.post(`/superadmin/school-admins/${id}/impersonate`).then((r) => r.data.data),
 };
 
 export const teacherApi = {

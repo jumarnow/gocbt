@@ -58,13 +58,13 @@ func (r *StudentExamRepository) GetRuntimeSettings(ctx context.Context, schoolID
 	var st domain.Setting
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
-		       enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time
+		       enable_auto_block, enable_fullscreen, enable_auto_refresh_token, auto_refresh_token_time
 		FROM settings
 		WHERE school_id = $1
 		LIMIT 1
 	`, schoolID).Scan(
 		&st.ID, &st.SchoolID, &st.AppName, &st.AppLogo, &st.EnableMinTimeSubmit, &st.MinTimeSubmit,
-		&st.EnableAutoBlock, &st.EnableAutoRefreshToken, &st.AutoRefreshTokenTime,
+		&st.EnableAutoBlock, &st.EnableFullscreen, &st.EnableAutoRefreshToken, &st.AutoRefreshTokenTime,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &domain.Setting{SchoolID: schoolID, AppName: "YUME CBT", AutoRefreshTokenTime: 15}, nil
@@ -568,6 +568,7 @@ func (r *StudentExamRepository) GetWorkspace(ctx context.Context, studentID, exa
 		"enable_min_time_submit": settings.EnableMinTimeSubmit,
 		"min_time_submit":        settings.MinTimeSubmit,
 		"enable_auto_block":      settings.EnableAutoBlock,
+		"enable_fullscreen":      settings.EnableFullscreen,
 		"questions":              questions,
 	}, nil
 }

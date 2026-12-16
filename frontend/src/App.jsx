@@ -10,6 +10,7 @@ import StudentLoginPage from './pages/auth/StudentLoginPage';
 import StaffLoginPage from './pages/auth/StaffLoginPage';
 import StudentDashboardPage from './pages/student/DashboardPage';
 import ExamConfirmationPage from './pages/student/ExamConfirmationPage';
+import ExamFullscreenGatePage from './pages/student/ExamFullscreenGatePage';
 import ExamWorkspacePage from './pages/student/ExamWorkspacePage';
 import ExamResultPage from './pages/student/ExamResultPage';
 
@@ -128,6 +129,7 @@ function AppRoutes() {
           {/* Student Routes */}
           <Route path="/student/dashboard" element={<ProtectedRoute allowedRoles={['student']}><StudentDashboardPage /></ProtectedRoute>} />
           <Route path="/student/exams/:id/confirm" element={<ProtectedRoute allowedRoles={['student']}><ExamConfirmationPage /></ProtectedRoute>} />
+          <Route path="/student/exams/:id/fullscreen" element={<ProtectedRoute allowedRoles={['student']}><ExamFullscreenGatePage /></ProtectedRoute>} />
           <Route path="/student/exams/:id/work" element={<ProtectedRoute allowedRoles={['student']}><ExamWorkspacePage /></ProtectedRoute>} />
           <Route path="/student/exams/:id/result" element={<ProtectedRoute allowedRoles={['student']}><ExamResultPage /></ProtectedRoute>} />
 

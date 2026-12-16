@@ -820,14 +820,14 @@ func (r *BackofficeRepository) GetFullSettings(ctx context.Context, schoolID int
 	var cardRaw []byte
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
-		       enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time,
+		       enable_auto_block, enable_fullscreen, enable_auto_refresh_token, auto_refresh_token_time,
 		       exam_card_settings, created_at, updated_at
 		FROM settings
 		WHERE school_id = $1
 		LIMIT 1
 	`, schoolID).Scan(
 		&s.ID, &s.SchoolID, &s.AppName, &s.AppLogo, &s.EnableMinTimeSubmit, &s.MinTimeSubmit,
-		&s.EnableAutoBlock, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
+		&s.EnableAutoBlock, &s.EnableFullscreen, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
 		&cardRaw, &s.CreatedAt, &s.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -836,14 +836,14 @@ func (r *BackofficeRepository) GetFullSettings(ctx context.Context, schoolID int
 			schoolName = "YUME CBT"
 		}
 		err = r.pool.QueryRow(ctx, `
-			INSERT INTO settings (school_id, app_name, enable_min_time_submit, min_time_submit, enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time)
-			VALUES ($1, $2, FALSE, 0, FALSE, FALSE, 15)
+			INSERT INTO settings (school_id, app_name, enable_min_time_submit, min_time_submit, enable_auto_block, enable_fullscreen, enable_auto_refresh_token, auto_refresh_token_time)
+			VALUES ($1, $2, FALSE, 0, FALSE, FALSE, FALSE, 15)
 			RETURNING id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
-			          enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time,
+			          enable_auto_block, enable_fullscreen, enable_auto_refresh_token, auto_refresh_token_time,
 			          exam_card_settings, created_at, updated_at
 		`, schoolID, schoolName).Scan(
 			&s.ID, &s.SchoolID, &s.AppName, &s.AppLogo, &s.EnableMinTimeSubmit, &s.MinTimeSubmit,
-			&s.EnableAutoBlock, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
+			&s.EnableAutoBlock, &s.EnableFullscreen, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
 			&cardRaw, &s.CreatedAt, &s.UpdatedAt,
 		)
 		if err != nil {
@@ -862,11 +862,11 @@ func (r *BackofficeRepository) UpdateSettings(ctx context.Context, schoolID int6
 	_, err := r.pool.Exec(ctx, `
 		UPDATE settings
 		SET app_name = $1, app_logo = $2, enable_min_time_submit = $3, min_time_submit = $4,
-		    enable_auto_block = $5, enable_auto_refresh_token = $6, auto_refresh_token_time = $7,
+		    enable_auto_block = $5, enable_fullscreen = $6, enable_auto_refresh_token = $7, auto_refresh_token_time = $8,
 		    updated_at = NOW()
-		WHERE id = $8 AND school_id = $9
+		WHERE id = $9 AND school_id = $10
 	`, s.AppName, s.AppLogo, s.EnableMinTimeSubmit, s.MinTimeSubmit,
-		s.EnableAutoBlock, s.EnableAutoRefreshToken, s.AutoRefreshTokenTime, s.ID, schoolID)
+		s.EnableAutoBlock, s.EnableFullscreen, s.EnableAutoRefreshToken, s.AutoRefreshTokenTime, s.ID, schoolID)
 	if err != nil {
 		return nil, err
 	}

@@ -1,14 +1,30 @@
 import { useEffect, useState } from 'react';
 import { studentApi } from '../api/student.api';
 import { useExamStore } from '../stores/useExamStore';
+import { isFullscreenActive } from '../utils/fullscreen';
 
-export function useAntiCheat(examGroupId, isActive = true, onBlocked = null) {
+export function useAntiCheat(
+  examGroupId,
+  isActive = true,
+  onBlocked = null,
+  requireFullscreen = false
+) {
   const [showWarningModal, setShowWarningModal] = useState(false);
   const [warningMessage, setWarningMessage] = useState('');
   const [leaveCount, setLeaveCount] = useState(0);
+  const [needsFullscreen, setNeedsFullscreen] = useState(false);
 
   useEffect(() => {
-    if (!isActive || !examGroupId) return;
+    if (!isActive || !examGroupId) {
+      setNeedsFullscreen(false);
+      return;
+    }
+
+    if (requireFullscreen) {
+      setNeedsFullscreen(!isFullscreenActive());
+    } else {
+      setNeedsFullscreen(false);
+    }
 
     let reporting = false;
     const reportLeave = async (reason) => {
@@ -46,6 +62,15 @@ export function useAntiCheat(examGroupId, isActive = true, onBlocked = null) {
       reportLeave('Anda terdeteksi keluar dari jendela ujian (Window kehilangan fokus).');
     };
 
+    const handleFullscreenChange = () => {
+      if (!requireFullscreen) return;
+      const active = isFullscreenActive();
+      setNeedsFullscreen(!active);
+      if (!active) {
+        reportLeave('Anda terdeteksi keluar dari mode layar penuh (full-screen).');
+      }
+    };
+
     const preventDefault = (e) => e.preventDefault();
     const preventKeys = (e) => {
       if (
@@ -59,6 +84,8 @@ export function useAntiCheat(examGroupId, isActive = true, onBlocked = null) {
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('contextmenu', preventDefault);
     document.addEventListener('copy', preventDefault);
     document.addEventListener('keydown', preventKeys);
@@ -66,16 +93,19 @@ export function useAntiCheat(examGroupId, isActive = true, onBlocked = null) {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('contextmenu', preventDefault);
       document.removeEventListener('copy', preventDefault);
       document.removeEventListener('keydown', preventKeys);
     };
-  }, [examGroupId, isActive, onBlocked]);
+  }, [examGroupId, isActive, onBlocked, requireFullscreen]);
 
   return {
     showWarningModal,
     setShowWarningModal,
     warningMessage,
     leaveCount,
+    needsFullscreen,
   };
 }
