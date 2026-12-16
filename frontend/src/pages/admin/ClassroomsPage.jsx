@@ -145,6 +145,8 @@ export default function ClassroomsPage() {
                         type="button"
                         onClick={() => openEdit(item)}
                         className="btn btn-outline btn-sm px-2.5"
+                        title="Edit"
+                        aria-label={`Edit ${item.title}`}
                       >
                         <PencilSquareIcon className="w-4 h-4 text-primary-600" />
                       </button>
@@ -156,6 +158,8 @@ export default function ClassroomsPage() {
                           }
                         }}
                         className="btn btn-outline btn-sm px-2.5"
+                        title="Hapus"
+                        aria-label={`Hapus ${item.title}`}
                       >
                         <TrashIcon className="w-4 h-4 text-danger-600" />
                       </button>

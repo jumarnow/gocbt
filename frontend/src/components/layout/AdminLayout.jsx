@@ -28,6 +28,11 @@ export default function AdminLayout({ title, children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, publicSetting, logout } = useAuthStore();
+  const appName = publicSetting?.app_name || 'YUME CBT';
+
+  useEffect(() => {
+    document.title = title ? `${title} - ${appName}` : appName;
+  }, [title, appName]);
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -134,6 +139,7 @@ export default function AdminLayout({ title, children }) {
         {mobileMenuOpen && (
           <button
             type="button"
+            aria-label="Tutup menu navigasi"
             onClick={() => setMobileMenuOpen(false)}
             className="absolute top-3 -right-11 p-1.5 text-white bg-surface-800 rounded-md shadow md:hidden"
           >
@@ -205,6 +211,7 @@ export default function AdminLayout({ title, children }) {
           <div className="flex items-center gap-3">
             <button
               type="button"
+              aria-label="Buka menu navigasi"
               onClick={() => setMobileMenuOpen(true)}
               className="-m-2 p-2 text-surface-500 hover:text-surface-800 md:hidden"
             >

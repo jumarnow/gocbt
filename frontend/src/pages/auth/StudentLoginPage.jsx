@@ -22,6 +22,7 @@ export default function StudentLoginPage() {
   const [loading, setLoading] = useState(false);
   const [alertState, setAlertState] = useState({ message: '', variant: 'error' });
   const [fieldErrors, setFieldErrors] = useState({ nisn: '', password: '' });
+  const [noticeOpen, setNoticeOpen] = useState(false);
 
   const nisnInputRef = useRef(null);
   const passwordInputRef = useRef(null);
@@ -104,22 +105,32 @@ export default function StudentLoginPage() {
   );
 
   const mobileNotice = (
-    <details className="group rounded-xl border border-surface-200 bg-white">
-      <summary className="flex min-h-[44px] items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-surface-700 list-none select-none">
+    <div className="rounded-xl border border-surface-200 bg-white">
+      <button
+        type="button"
+        aria-expanded={noticeOpen}
+        aria-controls="student-exam-guide"
+        onClick={() => setNoticeOpen((prev) => !prev)}
+        className="flex w-full min-h-[44px] items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-surface-700 select-none cursor-pointer"
+      >
         <span>Panduan sebelum memulai ujian</span>
         <ChevronDownIcon
           aria-hidden="true"
-          className="h-4 w-4 shrink-0 text-surface-500 transition-transform duration-150 group-open:rotate-180"
+          className={`h-4 w-4 shrink-0 text-surface-500 transition-transform duration-150 ${
+            noticeOpen ? 'rotate-180' : ''
+          }`}
         />
-      </summary>
-      <div className="border-t border-surface-200 px-4 py-3">
-        <ol className="space-y-2 text-xs text-surface-600 leading-relaxed list-decimal list-inside">
-          {EXAM_TIPS.map((tip) => (
-            <li key={tip}>{tip}</li>
-          ))}
-        </ol>
-      </div>
-    </details>
+      </button>
+      {noticeOpen && (
+        <div id="student-exam-guide" className="border-t border-surface-200 px-4 py-3">
+          <ol className="space-y-2 text-xs text-surface-600 leading-relaxed list-decimal list-inside">
+            {EXAM_TIPS.map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
   );
 
   return (
