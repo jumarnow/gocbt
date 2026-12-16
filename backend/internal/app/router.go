@@ -24,13 +24,14 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	examRepo := repository.NewExamRepository(pool)
 	studentExamRepo := repository.NewStudentExamRepository(pool, examRepo, cacheStore)
 	backofficeRepo := repository.NewBackofficeRepository(pool, examRepo, cacheStore)
-	superAdminRepo := repository.NewSuperAdminRepository(pool)
+	superAdminRepo := repository.NewSuperAdminRepository(pool, cacheStore)
 
 	subSvc := service.NewSubscriptionService(cfg, cacheStore, authRepo)
 	authSvc := service.NewAuthService(cfg, cacheStore, authRepo)
 	studentXlsx := service.NewStudentExcelService(masterRepo, subSvc)
 	storageSvc := service.NewStorageService(cfg)
 	questionImportSvc := service.NewQuestionImportService(questionRepo, masterRepo, storageSvc)
+	metricsSvc := service.NewSystemMetricsService(pool)
 
 	authHandler := handler.NewAuthHandler(cfg, authSvc, subSvc)
 	masterHandler := handler.NewMasterHandler(masterRepo, authRepo, subSvc, studentXlsx)
@@ -38,7 +39,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	examHandler := handler.NewExamHandler(cfg, examRepo)
 	studentExamHandler := handler.NewStudentExamHandler(studentExamRepo)
 	backofficeHandler := handler.NewBackofficeHandler(cfg, backofficeRepo, examRepo, studentExamRepo, masterRepo, subSvc, storageSvc)
-	superAdminHandler := handler.NewSuperAdminHandler(cfg, superAdminRepo, authRepo, subSvc)
+	superAdminHandler := handler.NewSuperAdminHandler(cfg, superAdminRepo, authRepo, subSvc, metricsSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RealIP)
@@ -73,6 +74,8 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 			protected.Route("/superadmin", func(sa chi.Router) {
 				sa.Use(middleware.RequireRole("superadmin"))
 				sa.Get("/dashboard", superAdminHandler.Dashboard)
+				sa.Get("/system-metrics", superAdminHandler.SystemMetrics)
+				sa.Get("/live-exams", superAdminHandler.LiveExams)
 
 				sa.Get("/schools", superAdminHandler.ListSchools)
 				sa.Get("/schools/all", superAdminHandler.ListAllSchools)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"cbt-backend/internal/cache"
 	"cbt-backend/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,12 +24,55 @@ type SchoolInput struct {
 	ExpiredAt   *time.Time
 }
 
-type SuperAdminRepository struct {
-	pool *pgxpool.Pool
+type LiveExamSummary struct {
+	ActiveSchoolsCount    int64 `json:"active_schools_count"`
+	ActiveSessionsCount   int64 `json:"active_sessions_count"`
+	EnrolledStudentsCount int64 `json:"enrolled_students_count"`
+	InProgressCount       int64 `json:"in_progress_students_count"`
+	OnlineStudentsCount   int64 `json:"online_students_count"`
+	FinishedStudentsCount int64 `json:"finished_students_count"`
 }
 
-func NewSuperAdminRepository(pool *pgxpool.Pool) *SuperAdminRepository {
-	return &SuperAdminRepository{pool: pool}
+type LiveSessionActivity struct {
+	ID              int64     `json:"id"`
+	SchoolID        int64     `json:"school_id"`
+	Title           string    `json:"title"`
+	ExamID          int64     `json:"exam_id"`
+	ExamTitle       string    `json:"exam_title"`
+	LessonTitle     string    `json:"lesson_title"`
+	StartTime       time.Time `json:"start_time"`
+	EndTime         time.Time `json:"end_time"`
+	EnrolledCount   int64     `json:"enrolled_count"`
+	InProgressCount int64     `json:"in_progress_count"`
+	OnlineCount     int64     `json:"online_count"`
+	FinishedCount   int64     `json:"finished_count"`
+}
+
+type LiveSchoolActivity struct {
+	SchoolID              int64                 `json:"school_id"`
+	SchoolName            string                `json:"school_name"`
+	SchoolCode            *string               `json:"school_code"`
+	ActiveSessionsCount   int64                 `json:"active_sessions_count"`
+	EnrolledStudentsCount int64                 `json:"enrolled_students_count"`
+	InProgressCount       int64                 `json:"in_progress_students_count"`
+	OnlineStudentsCount   int64                 `json:"online_students_count"`
+	FinishedStudentsCount int64                 `json:"finished_students_count"`
+	Sessions              []LiveSessionActivity `json:"sessions"`
+}
+
+type LiveExamOverview struct {
+	Summary     LiveExamSummary      `json:"summary"`
+	Schools     []LiveSchoolActivity `json:"schools"`
+	CollectedAt time.Time            `json:"collected_at"`
+}
+
+type SuperAdminRepository struct {
+	pool  *pgxpool.Pool
+	cache cache.Store
+}
+
+func NewSuperAdminRepository(pool *pgxpool.Pool, cacheStore cache.Store) *SuperAdminRepository {
+	return &SuperAdminRepository{pool: pool, cache: cacheStore}
 }
 
 func (r *SuperAdminRepository) GetDashboard(ctx context.Context) (map[string]any, error) {
@@ -48,6 +92,11 @@ func (r *SuperAdminRepository) GetDashboard(ctx context.Context) (map[string]any
 		return nil, err
 	}
 
+	liveOverview, err := r.GetLiveExams(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+
 	return map[string]any{
 		"total_schools":       totalSchools,
 		"active_schools":      activeSchools,
@@ -57,6 +106,126 @@ func (r *SuperAdminRepository) GetDashboard(ctx context.Context) (map[string]any
 		"total_teachers":      totalTeachers,
 		"total_students":      totalStudents,
 		"schools":             schools,
+		"live_summary":        liveOverview.Summary,
+		"live_schools":        liveOverview.Schools,
+	}, nil
+}
+
+func (r *SuperAdminRepository) GetLiveExams(ctx context.Context, q string) (*LiveExamOverview, error) {
+	where := []string{
+		"es.start_time <= NOW()",
+		"es.end_time >= NOW()",
+		"sc.is_active = TRUE",
+	}
+	args := []any{}
+	idx := 1
+
+	if trimmed := strings.TrimSpace(q); trimmed != "" {
+		where = append(where, fmt.Sprintf("(sc.name ILIKE $%d OR COALESCE(sc.code, '') ILIKE $%d OR es.title ILIKE $%d OR e.title ILIKE $%d)", idx, idx, idx, idx))
+		args = append(args, "%"+trimmed+"%")
+		idx++
+	}
+
+	whereClause := strings.Join(where, " AND ")
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`
+		SELECT es.id, es.school_id, es.title, es.start_time, es.end_time,
+		       e.id, e.title, l.title,
+		       sc.name, sc.code,
+		       (SELECT COUNT(*) FROM exam_groups eg WHERE eg.exam_session_id = es.id) AS enrolled_count,
+		       (SELECT COUNT(*) FROM grades g WHERE g.exam_session_id = es.id AND g.start_time IS NOT NULL AND g.end_time IS NULL AND g.is_blocked = FALSE) AS in_progress_count,
+		       (SELECT COUNT(*) FROM grades g WHERE g.exam_session_id = es.id AND g.end_time IS NOT NULL) AS finished_count
+		FROM exam_sessions es
+		JOIN exams e ON e.id = es.exam_id
+		JOIN lessons l ON l.id = e.lesson_id
+		JOIN schools sc ON sc.id = es.school_id
+		WHERE %s
+		ORDER BY sc.name ASC, es.start_time DESC
+	`, whereClause), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Collect online presence counts in bulk for all active sessions
+	onlineBySession := make(map[int64]int64)
+	if r.cache != nil {
+		pRows, pErr := r.pool.Query(ctx, `
+			SELECT g.exam_session_id, g.student_id
+			FROM grades g
+			JOIN exam_sessions es ON es.id = g.exam_session_id
+			WHERE es.start_time <= NOW() AND es.end_time >= NOW()
+			  AND g.start_time IS NOT NULL AND g.end_time IS NULL AND g.is_blocked = FALSE
+		`)
+		if pErr == nil {
+			for pRows.Next() {
+				var sessID, stID int64
+				if err := pRows.Scan(&sessID, &stID); err == nil {
+					if _, present := r.cache.Get(PresenceCacheKey(sessID, stID)); present {
+						onlineBySession[sessID]++
+					}
+				}
+			}
+			pRows.Close()
+		}
+	}
+
+	schoolIndex := make(map[int64]int)
+	schools := make([]LiveSchoolActivity, 0)
+	var summary LiveExamSummary
+
+	for rows.Next() {
+		var sess LiveSessionActivity
+		var schoolName string
+		var schoolCode *string
+		if err := rows.Scan(
+			&sess.ID, &sess.SchoolID, &sess.Title, &sess.StartTime, &sess.EndTime,
+			&sess.ExamID, &sess.ExamTitle, &sess.LessonTitle,
+			&schoolName, &schoolCode,
+			&sess.EnrolledCount, &sess.InProgressCount, &sess.FinishedCount,
+		); err != nil {
+			return nil, err
+		}
+
+		sess.OnlineCount = onlineBySession[sess.ID]
+		if sess.OnlineCount > sess.InProgressCount {
+			sess.OnlineCount = sess.InProgressCount
+		}
+
+		pos, exists := schoolIndex[sess.SchoolID]
+		if !exists {
+			pos = len(schools)
+			schoolIndex[sess.SchoolID] = pos
+			schools = append(schools, LiveSchoolActivity{
+				SchoolID:   sess.SchoolID,
+				SchoolName: schoolName,
+				SchoolCode: schoolCode,
+				Sessions:   []LiveSessionActivity{},
+			})
+		}
+
+		schools[pos].ActiveSessionsCount++
+		schools[pos].EnrolledStudentsCount += sess.EnrolledCount
+		schools[pos].InProgressCount += sess.InProgressCount
+		schools[pos].OnlineStudentsCount += sess.OnlineCount
+		schools[pos].FinishedStudentsCount += sess.FinishedCount
+		schools[pos].Sessions = append(schools[pos].Sessions, sess)
+
+		summary.ActiveSessionsCount++
+		summary.EnrolledStudentsCount += sess.EnrolledCount
+		summary.InProgressCount += sess.InProgressCount
+		summary.OnlineStudentsCount += sess.OnlineCount
+		summary.FinishedStudentsCount += sess.FinishedCount
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	summary.ActiveSchoolsCount = int64(len(schools))
+
+	return &LiveExamOverview{
+		Summary:     summary,
+		Schools:     schools,
+		CollectedAt: time.Now(),
 	}, nil
 }
 

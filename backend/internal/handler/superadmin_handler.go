@@ -19,10 +19,11 @@ import (
 var schoolDateOnlyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 type SuperAdminHandler struct {
-	cfg      *config.Config
-	repo     *repository.SuperAdminRepository
-	authRepo *repository.AuthRepository
-	subSvc   *service.SubscriptionService
+	cfg        *config.Config
+	repo       *repository.SuperAdminRepository
+	authRepo   *repository.AuthRepository
+	subSvc     *service.SubscriptionService
+	metricsSvc *service.SystemMetricsService
 }
 
 func NewSuperAdminHandler(
@@ -30,12 +31,14 @@ func NewSuperAdminHandler(
 	repo *repository.SuperAdminRepository,
 	authRepo *repository.AuthRepository,
 	subSvc *service.SubscriptionService,
+	metricsSvc *service.SystemMetricsService,
 ) *SuperAdminHandler {
 	return &SuperAdminHandler{
-		cfg:      cfg,
-		repo:     repo,
-		authRepo: authRepo,
-		subSvc:   subSvc,
+		cfg:        cfg,
+		repo:       repo,
+		authRepo:   authRepo,
+		subSvc:     subSvc,
+		metricsSvc: metricsSvc,
 	}
 }
 
@@ -43,6 +46,29 @@ func (h *SuperAdminHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	data, err := h.repo.GetDashboard(r.Context())
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat dashboard back-office.")
+		return
+	}
+	response.OK(w, "", data)
+}
+
+func (h *SuperAdminHandler) SystemMetrics(w http.ResponseWriter, r *http.Request) {
+	if h.metricsSvc == nil {
+		response.Error(w, http.StatusInternalServerError, "Layanan metrik sistem belum tersedia.")
+		return
+	}
+	metrics, err := h.metricsSvc.Collect(r.Context())
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "Gagal membaca metrik CPU dan RAM server.")
+		return
+	}
+	response.OK(w, "", metrics)
+}
+
+func (h *SuperAdminHandler) LiveExams(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	data, err := h.repo.GetLiveExams(r.Context(), q)
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "Gagal memuat monitoring ujian berlangsung.")
 		return
 	}
 	response.OK(w, "", data)

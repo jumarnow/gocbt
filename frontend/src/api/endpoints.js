@@ -52,6 +52,8 @@ export const adminApi = {
 
 export const superadminApi = {
   getDashboard: () => api.get('/superadmin/dashboard').then((r) => r.data.data),
+  getSystemMetrics: () => api.get('/superadmin/system-metrics').then((r) => r.data.data),
+  getLiveExams: (params) => api.get('/superadmin/live-exams', { params }).then((r) => r.data.data),
 
   // Schools
   listSchools: (params) => api.get('/superadmin/schools', { params }).then((r) => r.data),

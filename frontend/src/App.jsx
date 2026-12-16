@@ -35,6 +35,7 @@ const ProfilePage = lazy(() => import('./pages/admin/ProfilePage'));
 const SuperAdminDashboardPage = lazy(() => import('./pages/superadmin/SuperAdminDashboardPage'));
 const SchoolsPage = lazy(() => import('./pages/superadmin/SchoolsPage'));
 const SchoolAdminsPage = lazy(() => import('./pages/superadmin/SchoolAdminsPage'));
+const LiveExamsPage = lazy(() => import('./pages/superadmin/LiveExamsPage'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -81,6 +82,7 @@ function AppRoutes() {
           <Route path="/superadmin/dashboard" element={<ProtectedRoute allowedRoles={['superadmin']}><SuperAdminDashboardPage /></ProtectedRoute>} />
           <Route path="/superadmin/schools" element={<ProtectedRoute allowedRoles={['superadmin']}><SchoolsPage /></ProtectedRoute>} />
           <Route path="/superadmin/school-admins" element={<ProtectedRoute allowedRoles={['superadmin']}><SchoolAdminsPage /></ProtectedRoute>} />
+          <Route path="/superadmin/live-exams" element={<ProtectedRoute allowedRoles={['superadmin']}><LiveExamsPage /></ProtectedRoute>} />
           <Route path="/superadmin/profile" element={<ProtectedRoute allowedRoles={['superadmin']}><ProfilePage /></ProtectedRoute>} />
 
           {/* Admin Routes */}

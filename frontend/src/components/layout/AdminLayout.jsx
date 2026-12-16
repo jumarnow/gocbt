@@ -71,6 +71,12 @@ export default function AdminLayout({ title, children }) {
             { name: 'Admin Sekolah', href: '/superadmin/school-admins', icon: ShieldCheckIcon },
           ],
         },
+        {
+          label: 'Pemantauan',
+          items: [
+            { name: 'Ujian Berlangsung', href: '/superadmin/live-exams', icon: SignalIcon },
+          ],
+        },
       ]
     : isAdmin
     ? [

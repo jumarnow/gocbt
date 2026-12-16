@@ -302,4 +302,231 @@ func TestMultiSchoolIsolationAndBackoffice(t *testing.T) {
 	require.Equal(t, int64(3), dash.TotalSchools)
 	require.Equal(t, int64(3), dash.TotalSchoolAdmins)
 	require.Equal(t, int64(1), dash.TotalStudents)
+
+	// 9. Superadmin System Metrics (CPU, RAM, Process, DB Pool) + RBAC check
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/system-metrics", defaultAdminLogin.Token, nil)
+	require.Equal(t, http.StatusForbidden, code)
+
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/system-metrics", saToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var sysMetrics struct {
+		CPU struct {
+			CoresLogical int `json:"cores_logical"`
+		} `json:"cpu"`
+		Memory struct {
+			TotalBytes uint64 `json:"total_bytes"`
+			UsedBytes  uint64 `json:"used_bytes"`
+		} `json:"memory"`
+		Process struct {
+			PID        int32 `json:"pid"`
+			Goroutines int   `json:"goroutines"`
+		} `json:"process"`
+		Database struct {
+			MaxConns int32 `json:"max_conns"`
+		} `json:"database"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &sysMetrics))
+	require.Greater(t, sysMetrics.CPU.CoresLogical, 0)
+	require.Greater(t, sysMetrics.Memory.TotalBytes, uint64(0))
+	require.Greater(t, sysMetrics.Memory.UsedBytes, uint64(0))
+	require.Greater(t, sysMetrics.Process.PID, int32(0))
+	require.Greater(t, sysMetrics.Process.Goroutines, 0)
+	require.Greater(t, sysMetrics.Database.MaxConns, int32(0))
+}
+
+func TestSuperAdminLiveExamMonitoring(t *testing.T) {
+	srv, _ := setupTestServer(t)
+
+	// Login superadmin
+	code, res := doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+		"email": "superadmin@admin.com", "password": "password",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var saLogin struct{ Token string }
+	require.NoError(t, json.Unmarshal(res.Data, &saLogin))
+	saToken := saLogin.Token
+
+	// Create 2 schools & admins
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/superadmin/schools", saToken, map[string]any{
+		"name": "SMAN 1 Live", "code": "LIVE-1", "is_active": true,
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var sc1 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &sc1))
+
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/superadmin/schools", saToken, map[string]any{
+		"name": "SMAN 2 Live", "code": "LIVE-2", "is_active": true,
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var sc2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &sc2))
+
+	doReq(t, http.MethodPost, srv.URL+"/api/superadmin/school-admins", saToken, map[string]any{
+		"school_id": sc1.ID, "name": "Admin 1", "email": "a1@live.sch.id",
+		"password": "password123", "password_confirmation": "password123",
+	})
+	doReq(t, http.MethodPost, srv.URL+"/api/superadmin/school-admins", saToken, map[string]any{
+		"school_id": sc2.ID, "name": "Admin 2", "email": "a2@live.sch.id",
+		"password": "password123", "password_confirmation": "password123",
+	})
+
+	loginAdmin := func(email string) string {
+		c, r := doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
+			"email": email, "password": "password123",
+		})
+		require.Equal(t, http.StatusOK, c)
+		var out struct{ Token string }
+		require.NoError(t, json.Unmarshal(r.Data, &out))
+		return out.Token
+	}
+	t1 := loginAdmin("a1@live.sch.id")
+	t2 := loginAdmin("a2@live.sch.id")
+
+	// School admin forbidden from /api/superadmin/live-exams
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/live-exams", t1, nil)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// Setup School 1: lesson, classroom, 2 students, question, exam, 1 active session + 1 ended session
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/lessons", t1, map[string]string{"title": "Matematika"})
+	var l1 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &l1))
+
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/classrooms", t1, map[string]string{"title": "X IPA 1"})
+	var c1 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &c1))
+
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/students", t1, map[string]any{
+		"name": "Siswa Satu", "nisn": "81001", "gender": "L", "classroom_id": c1.ID,
+		"password": "pass123", "password_confirmation": "pass123",
+	})
+	var s1a struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &s1a))
+
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/students", t1, map[string]any{
+		"name": "Siswa Dua", "nisn": "81002", "gender": "P", "classroom_id": c1.ID,
+		"password": "pass123", "password_confirmation": "pass123",
+	})
+	var s1b struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &s1b))
+
+	q1 := createMultipartQuestion(t, srv.URL+"/api/admin/questions", t1, map[string]string{
+		"lesson_id": fmt.Sprintf("%d", l1.ID), "type": "pg", "question": "1+1?",
+		"option_1": "2", "option_2": "3", "answer": `["1"]`,
+	})
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/exams", t1, map[string]any{
+		"title": "UTS Math", "lesson_id": l1.ID, "classroom_ids": []int64{c1.ID},
+		"duration": 60, "description": "UTS",
+	})
+	var e1 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &e1))
+	doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/admin/exams/%d/assign-questions-manual", e1.ID), t1, map[string]any{
+		"question_ids": []int64{q1},
+	})
+
+	now := time.Now()
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/exam-sessions", t1, map[string]any{
+		"title": "Sesi Aktif 1", "exam_id": e1.ID,
+		"start_time": now.Add(-10 * time.Minute).Format(time.RFC3339),
+		"end_time":   now.Add(2 * time.Hour).Format(time.RFC3339),
+	})
+	require.Equal(t, http.StatusCreated, code)
+	var sess1 struct {
+		ID    int64  `json:"id"`
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &sess1))
+	doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/admin/exam-sessions/%d/enroll", sess1.ID), t1, map[string]any{
+		"student_ids": []int64{s1a.ID, s1b.ID},
+	})
+
+	// Expired session should not be counted
+	code, _ = doReq(t, http.MethodPost, srv.URL+"/api/admin/exam-sessions", t1, map[string]any{
+		"title": "Sesi Lampau", "exam_id": e1.ID,
+		"start_time": now.Add(-3 * time.Hour).Format(time.RFC3339),
+		"end_time":   now.Add(-1 * time.Hour).Format(time.RFC3339),
+	})
+	require.Equal(t, http.StatusCreated, code)
+
+	// Setup School 2: 1 active session with 1 enrolled student
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/lessons", t2, map[string]string{"title": "IPA"})
+	var l2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &l2))
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/classrooms", t2, map[string]string{"title": "X IPA 2"})
+	var c2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &c2))
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/students", t2, map[string]any{
+		"name": "Siswa Tiga", "nisn": "82001", "gender": "L", "classroom_id": c2.ID,
+		"password": "pass123", "password_confirmation": "pass123",
+	})
+	var s2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &s2))
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/exams", t2, map[string]any{
+		"title": "UTS IPA", "lesson_id": l2.ID, "classroom_ids": []int64{c2.ID},
+		"duration": 45, "description": "UTS",
+	})
+	var e2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &e2))
+	_, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/exam-sessions", t2, map[string]any{
+		"title": "Sesi Aktif 2", "exam_id": e2.ID,
+		"start_time": now.Add(-5 * time.Minute).Format(time.RFC3339),
+		"end_time":   now.Add(1 * time.Hour).Format(time.RFC3339),
+	})
+	var sess2 struct{ ID int64 }
+	require.NoError(t, json.Unmarshal(res.Data, &sess2))
+	doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/admin/exam-sessions/%d/enroll", sess2.ID), t2, map[string]any{
+		"student_ids": []int64{s2.ID},
+	})
+
+	// Student 81001 logs in and starts exam (marks in_progress + online heartbeat)
+	code, res = doReq(t, http.MethodPost, srv.URL+"/api/student/login", "", map[string]string{
+		"nisn": "81001", "password": "pass123",
+	})
+	require.Equal(t, http.StatusOK, code)
+	var st1Login struct{ Token string }
+	require.NoError(t, json.Unmarshal(res.Data, &st1Login))
+
+	_, res = doReq(t, http.MethodGet, srv.URL+"/api/student/dashboard", st1Login.Token, nil)
+	var dash1 []struct {
+		ExamGroup struct{ ID int64 } `json:"exam_group"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &dash1))
+	code, _ = doReq(t, http.MethodPost, srv.URL+fmt.Sprintf("/api/student/exams/%d/start", dash1[0].ExamGroup.ID), st1Login.Token, map[string]string{
+		"token": sess1.Token,
+	})
+	require.Equal(t, http.StatusOK, code)
+
+	// Verify /api/superadmin/live-exams
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/live-exams", saToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	var liveOut struct {
+		Summary struct {
+			ActiveSchoolsCount    int64 `json:"active_schools_count"`
+			ActiveSessionsCount   int64 `json:"active_sessions_count"`
+			EnrolledStudentsCount int64 `json:"enrolled_students_count"`
+			InProgressCount       int64 `json:"in_progress_students_count"`
+			OnlineStudentsCount   int64 `json:"online_students_count"`
+		} `json:"summary"`
+		Schools []struct {
+			SchoolName          string `json:"school_name"`
+			ActiveSessionsCount int64  `json:"active_sessions_count"`
+			InProgressCount     int64  `json:"in_progress_students_count"`
+			OnlineCount         int64  `json:"online_students_count"`
+		} `json:"schools"`
+	}
+	require.NoError(t, json.Unmarshal(res.Data, &liveOut))
+	require.Equal(t, int64(2), liveOut.Summary.ActiveSchoolsCount)
+	require.Equal(t, int64(2), liveOut.Summary.ActiveSessionsCount)
+	require.Equal(t, int64(3), liveOut.Summary.EnrolledStudentsCount)
+	require.Equal(t, int64(1), liveOut.Summary.InProgressCount)
+	require.Equal(t, int64(1), liveOut.Summary.OnlineStudentsCount)
+	require.Len(t, liveOut.Schools, 2)
+
+	// Search query ?q=SMAN+1 filters down to 1 school
+	code, res = doReq(t, http.MethodGet, srv.URL+"/api/superadmin/live-exams?q=SMAN%201", saToken, nil)
+	require.Equal(t, http.StatusOK, code)
+	require.NoError(t, json.Unmarshal(res.Data, &liveOut))
+	require.Equal(t, int64(1), liveOut.Summary.ActiveSchoolsCount)
+	require.Equal(t, "SMAN 1 Live", liveOut.Schools[0].SchoolName)
+	require.Equal(t, int64(1), liveOut.Schools[0].InProgressCount)
+	require.Equal(t, int64(1), liveOut.Schools[0].OnlineCount)
 }
