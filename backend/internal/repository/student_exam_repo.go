@@ -77,6 +77,7 @@ func (r *StudentExamRepository) GetDashboard(ctx context.Context, studentID int6
 	rows, err := r.pool.Query(ctx, `
 		SELECT eg.id, eg.exam_id, eg.exam_session_id, eg.student_id, eg.created_at, eg.updated_at,
 		       e.id, e.title, e.lesson_id, e.duration, e.description, e.random_question, e.random_answer, e.show_answer, e.question_weights,
+		       (SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id = e.id) AS q_count,
 		       l.id, l.title,
 		       es.id, es.exam_id, es.title, COALESCE(es.token, ''), es.start_time, es.end_time
 		FROM exam_groups eg
@@ -105,6 +106,7 @@ func (r *StudentExamRepository) GetDashboard(ctx context.Context, studentID int6
 			&item.eg.ID, &item.eg.ExamID, &item.eg.ExamSessionID, &item.eg.StudentID, &item.eg.CreatedAt, &item.eg.UpdatedAt,
 			&item.ex.ID, &item.ex.Title, &item.ex.LessonID, &item.ex.Duration, &item.ex.Description,
 			&item.ex.RandomQuestion, &item.ex.RandomAnswer, &item.ex.ShowAnswer, &weightsRaw,
+			&item.ex.QuestionsCount,
 			&l.ID, &l.Title,
 			&item.es.ID, &item.es.ExamID, &item.es.Title, &item.es.Token, &item.es.StartTime, &item.es.EndTime,
 		); err != nil {

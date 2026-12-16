@@ -1,9 +1,19 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { EnvelopeIcon, LockClosedIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { CheckIcon, EnvelopeIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
 import { authApi } from '../../api/endpoints';
 import { useAuthStore } from '../../stores/useAuthStore';
+import AuthLayout from '../../components/auth/AuthLayout';
+import AuthAlert from '../../components/auth/AuthAlert';
+import PasswordField from '../../components/auth/PasswordField';
+
+const STAFF_CAPABILITIES = [
+  'Pengelolaan bank soal dan paket ujian',
+  'Pengaturan sesi ujian serta daftar peserta',
+  'Pemantauan status peserta secara langsung',
+  'Rekap dan analisis hasil evaluasi',
+];
 
 export default function StaffLoginPage() {
   const navigate = useNavigate();
@@ -12,6 +22,17 @@ export default function StaffLoginPage() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({ email: '', password: '' });
+
+  const emailInputRef = useRef(null);
+  const passwordInputRef = useRef(null);
+
+  const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
+  const appName = publicSetting?.app_name || 'YUME CBT';
+
+  useEffect(() => {
+    document.title = `Login Backoffice - ${appName}`;
+  }, [appName]);
 
   useEffect(() => {
     if (user?.role === 'admin') navigate('/admin/dashboard', { replace: true });
@@ -19,123 +40,149 @@ export default function StaffLoginPage() {
     if (user?.role === 'student') navigate('/student/dashboard', { replace: true });
   }, [user, navigate]);
 
-  const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
-  const appName = publicSetting?.app_name || 'YUME CBT';
-
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const trimmedEmail = email.trim();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    let emailError = '';
+    if (!trimmedEmail) {
+      emailError = 'Email wajib diisi.';
+    } else if (!emailPattern.test(trimmedEmail)) {
+      emailError = 'Format email tidak valid.';
+    }
+
+    const passwordError = password ? '' : 'Password wajib diisi.';
+
+    if (emailError || passwordError) {
+      setFieldErrors({ email: emailError, password: passwordError });
+      setErrorMsg('');
+      if (emailError) {
+        emailInputRef.current?.focus();
+      } else {
+        passwordInputRef.current?.focus();
+      }
+      return;
+    }
+
+    setFieldErrors({ email: '', password: '' });
     setErrorMsg('');
     setLoading(true);
+
     try {
-      const data = await authApi.staffLogin({ email, password });
+      const data = await authApi.staffLogin({ email: trimmedEmail, password });
       setSession(data.token, data.user);
       toast.success(`Selamat datang, ${data.user.name}`);
       navigate(data.user.role === 'guru' ? '/guru/dashboard' : '/admin/dashboard');
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Email atau Password salah.');
       setPassword('');
+      setTimeout(() => passwordInputRef.current?.focus(), 0);
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen bg-surface-50 flex flex-col sm:flex-row font-sans">
-      <div className="hidden sm:flex flex-1 bg-surface-900 text-white flex-col justify-center items-center p-12 relative overflow-hidden">
-        <div className="absolute top-[-10%] left-[-10%] w-64 h-64 rounded-full bg-primary-500 opacity-15 blur-3xl" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-80 h-80 rounded-full bg-accent-500 opacity-15 blur-3xl" />
-
-        <div className="relative z-10 text-center max-w-md">
-          <div className="w-32 h-32 mb-4 mx-auto">
-            <img src={logoSrc} alt={appName} className="w-full h-full object-contain drop-shadow-xl" />
-          </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold mb-3">
-            <ShieldCheckIcon className="w-4 h-4 text-primary-300" />
-            Portal Admin & Guru
-          </div>
-          <h1 className="text-4xl font-bold mb-3 tracking-tight">{appName}</h1>
-          <p className="text-base text-surface-300 leading-relaxed">
-            Kelola bank soal, sesi ujian, peserta, live monitoring, dan laporan nilai dengan efisien.
-          </p>
-        </div>
-      </div>
-
-      <div className="flex-1 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-20 xl:px-24 bg-white">
-        <div className="mx-auto w-full max-w-sm">
-          <div className="sm:hidden flex flex-col items-center mb-8">
-            <img src={logoSrc} alt={appName} className="w-16 h-16 object-contain mb-3" />
-            <h2 className="text-2xl font-bold text-surface-900">{appName}</h2>
-          </div>
-
-          <h2 className="text-3xl font-bold tracking-tight text-surface-900">Login Backoffice</h2>
-          <p className="mt-2 text-surface-500">Masuk menggunakan akun Admin atau Guru.</p>
-
-          <div className="mt-8">
-            {errorMsg && (
-              <div className="mb-6 bg-danger-50 border-l-4 border-danger-500 p-4 rounded-r-md">
-                <p className="text-sm text-danger-700 font-medium">{errorMsg}</p>
-              </div>
-            )}
-
-            <form className="space-y-5" onSubmit={handleSubmit}>
-              <div>
-                <label htmlFor="email" className="block text-sm font-medium text-surface-700 mb-1">
-                  Email
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <EnvelopeIcon className="h-5 w-5 text-surface-400" />
-                  </div>
-                  <input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    placeholder="admin@admin.com"
-                    className="form-input pl-10 py-2.5"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="password" className="block text-sm font-medium text-surface-700 mb-1">
-                  Password
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <LockClosedIcon className="h-5 w-5 text-surface-400" />
-                  </div>
-                  <input
-                    id="password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    placeholder="••••••••"
-                    className="form-input pl-10 py-2.5"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="btn btn-primary w-full py-3"
-              >
-                {loading ? 'Memproses...' : 'Masuk Panel'}
-              </button>
-            </form>
-
-            <div className="mt-6 text-center text-sm text-surface-500">
-              Peserta ujian?{' '}
-              <Link to="/" className="font-semibold text-primary-600 hover:underline">
-                Login Siswa
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
+  const panelDetails = (
+    <div>
+      <h2 className="text-sm font-semibold text-white">Ruang Kerja Panel Admin &amp; Guru</h2>
+      <ul className="mt-3.5 space-y-2.5 text-sm text-surface-200">
+        {STAFF_CAPABILITIES.map((item) => (
+          <li key={item} className="flex items-start gap-2.5">
+            <CheckIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary-300" />
+            <span className="leading-relaxed">{item}</span>
+          </li>
+        ))}
+      </ul>
     </div>
+  );
+
+  return (
+    <AuthLayout
+      variant="staff"
+      appName={appName}
+      logoSrc={logoSrc}
+      panelTitle="Portal Admin & Guru"
+      panelDescription={`Pusat pengelolaan ujian ${appName} untuk administrator sekolah dan guru pengampu.`}
+      panelDetails={panelDetails}
+      formTitle="Login Backoffice"
+      formSubtitle="Masuk menggunakan akun Email Admin atau Guru yang terdaftar."
+    >
+      <AuthAlert message={errorMsg} variant="error" />
+
+      <form className="space-y-5" onSubmit={handleSubmit} noValidate>
+        <div>
+          <label htmlFor="email" className="block text-sm font-medium text-surface-800 mb-1.5">
+            Email
+          </label>
+          <div className="relative">
+            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+              <EnvelopeIcon aria-hidden="true" className="h-5 w-5 text-surface-500" />
+            </div>
+            <input
+              ref={emailInputRef}
+              id="email"
+              name="email"
+              type="email"
+              inputMode="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: '' }));
+              }}
+              disabled={loading}
+              required
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="nama@sekolah.sch.id"
+              aria-invalid={Boolean(fieldErrors.email) || undefined}
+              aria-describedby={fieldErrors.email ? 'email-error' : undefined}
+              className={`auth-input pl-11 ${fieldErrors.email ? 'auth-input--error' : ''}`}
+            />
+          </div>
+          {fieldErrors.email && (
+            <p id="email-error" className="mt-1.5 text-xs font-medium text-danger-700">
+              {fieldErrors.email}
+            </p>
+          )}
+        </div>
+
+        <PasswordField
+          id="password"
+          label="Password"
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: '' }));
+          }}
+          disabled={loading}
+          inputRef={passwordInputRef}
+          hasError={Boolean(errorMsg)}
+          errorText={fieldErrors.password}
+          placeholder="Masukkan password"
+        />
+
+        <button
+          type="submit"
+          disabled={loading}
+          aria-busy={loading}
+          className="btn btn-primary mt-2 min-h-[48px] w-full text-sm font-semibold"
+        >
+          {loading && (
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin text-white"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+              <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+            </svg>
+          )}
+          <span>{loading ? 'Memverifikasi...' : 'Masuk ke Panel'}</span>
+        </button>
+      </form>
+    </AuthLayout>
   );
 }

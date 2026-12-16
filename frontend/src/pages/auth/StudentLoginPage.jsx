@@ -1,9 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { UserIcon, LockClosedIcon } from '@heroicons/react/24/outline';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronDownIcon, UserIcon } from '@heroicons/react/24/outline';
 import { toast } from 'sonner';
 import { authApi } from '../../api/endpoints';
 import { useAuthStore } from '../../stores/useAuthStore';
+import AuthLayout from '../../components/auth/AuthLayout';
+import AuthAlert from '../../components/auth/AuthAlert';
+import PasswordField from '../../components/auth/PasswordField';
+
+const EXAM_TIPS = [
+  'Pastikan koneksi internet stabil sebelum memulai ujian.',
+  'Gunakan browser Google Chrome atau Microsoft Edge versi terbaru.',
+  'Satu akun hanya aktif pada satu perangkat dalam satu waktu.',
+];
 
 export default function StudentLoginPage() {
   const navigate = useNavigate();
@@ -11,12 +20,23 @@ export default function StudentLoginPage() {
   const [nisn, setNisn] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [alertState, setAlertState] = useState({ message: '', variant: 'error' });
+  const [fieldErrors, setFieldErrors] = useState({ nisn: '', password: '' });
+
+  const nisnInputRef = useRef(null);
+  const passwordInputRef = useRef(null);
+
+  const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
+  const appName = publicSetting?.app_name || 'YUME CBT';
+
+  useEffect(() => {
+    document.title = `Masuk Peserta - ${appName}`;
+  }, [appName]);
 
   useEffect(() => {
     const kicked = localStorage.getItem('cbt_session_kicked');
     if (kicked) {
-      setErrorMsg(kicked);
+      setAlertState({ message: kicked, variant: 'warning' });
       localStorage.removeItem('cbt_session_kicked');
     }
   }, []);
@@ -27,134 +47,167 @@ export default function StudentLoginPage() {
     if (user?.role === 'guru') navigate('/guru/dashboard', { replace: true });
   }, [user, navigate]);
 
-  const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
-  const appName = publicSetting?.app_name || 'YUME CBT';
-
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
+    const trimmedNisn = nisn.trim();
+    const nextErrors = {
+      nisn: trimmedNisn ? '' : 'NISN atau Nomor Peserta wajib diisi.',
+      password: password ? '' : 'Password wajib diisi.',
+    };
+
+    if (nextErrors.nisn || nextErrors.password) {
+      setFieldErrors(nextErrors);
+      setAlertState({ message: '', variant: 'error' });
+      if (nextErrors.nisn) {
+        nisnInputRef.current?.focus();
+      } else {
+        passwordInputRef.current?.focus();
+      }
+      return;
+    }
+
+    setFieldErrors({ nisn: '', password: '' });
+    setAlertState({ message: '', variant: 'error' });
     setLoading(true);
+
     try {
-      const data = await authApi.studentLogin({ nisn, password });
+      const data = await authApi.studentLogin({ nisn: trimmedNisn, password });
       setSession(data.token, data.user);
       toast.success(`Selamat datang, ${data.user.name}`);
       navigate('/student/dashboard');
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'NISN atau Password salah.');
+      setAlertState({
+        message: err.response?.data?.message || 'NISN atau Password salah.',
+        variant: 'error',
+      });
       setPassword('');
+      setTimeout(() => passwordInputRef.current?.focus(), 0);
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen bg-surface-50 flex flex-col sm:flex-row font-sans">
-      {/* Left Branding */}
-      <div className="hidden sm:flex flex-1 bg-[var(--color-sidebar)] text-white flex-col justify-center items-center p-12 relative overflow-hidden">
-        <div className="absolute top-[-10%] left-[-10%] w-64 h-64 rounded-full bg-white opacity-10 blur-3xl" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-80 h-80 rounded-full bg-white opacity-10 blur-3xl" />
-
-        <div className="relative z-10 text-center max-w-md">
-          <div className="w-36 h-36 mb-4 mx-auto">
-            <img src={logoSrc} alt={appName} className="w-full h-full object-contain drop-shadow-xl" />
-          </div>
-          <h1 className="text-4xl font-bold mb-2 tracking-tight">{appName}</h1>
-          <p className="text-lg text-white/80 mb-8 leading-relaxed">
-            Platform Computer Based Test yang dirancang untuk pengalaman ujian yang lancar, aman, dan hemat resource.
-          </p>
-
-          <div className="bg-white/10 backdrop-blur-md p-6 rounded-xl border border-white/20 text-left">
-            <h3 className="font-semibold text-white mb-2">Tips Ujian:</h3>
-            <ul className="text-sm text-white/80 space-y-2 list-disc list-inside">
-              <li>Pastikan koneksi internet stabil sebelum memulai ujian.</li>
-              <li>Gunakan browser Google Chrome atau Edge versi terbaru.</li>
-              <li>Satu akun hanya aktif pada satu perangkat dalam satu waktu.</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      {/* Right Login Form */}
-      <div className="flex-1 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-20 xl:px-24 bg-white">
-        <div className="mx-auto w-full max-w-sm">
-          <div className="sm:hidden flex flex-col items-center mb-8">
-            <div className="w-16 h-16 mb-3">
-              <img src={logoSrc} alt={appName} className="w-full h-full object-contain" />
-            </div>
-            <h2 className="text-2xl font-bold text-surface-900">{appName}</h2>
-          </div>
-
-          <div>
-            <h2 className="text-3xl font-bold tracking-tight text-surface-900">Selamat Datang 👋</h2>
-            <p className="mt-2 text-surface-500">Silakan masuk menggunakan NISN dan Password Anda.</p>
-          </div>
-
-          <div className="mt-8">
-            {errorMsg && (
-              <div className="mb-6 bg-danger-50 border-l-4 border-danger-500 p-4 rounded-r-md">
-                <p className="text-sm text-danger-700 font-medium">{errorMsg}</p>
-              </div>
-            )}
-
-            <form className="space-y-5" onSubmit={handleSubmit}>
-              <div>
-                <label htmlFor="nisn" className="block text-sm font-medium text-surface-700 mb-1">
-                  NISN / Nomor Peserta
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <UserIcon className="h-5 w-5 text-surface-400" />
-                  </div>
-                  <input
-                    id="nisn"
-                    type="text"
-                    value={nisn}
-                    onChange={(e) => setNisn(e.target.value)}
-                    required
-                    placeholder="Contoh: 2024001"
-                    className="form-input pl-10 py-2.5"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="password" className="block text-sm font-medium text-surface-700 mb-1">
-                  Password
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <LockClosedIcon className="h-5 w-5 text-surface-400" />
-                  </div>
-                  <input
-                    id="password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    placeholder="••••••••"
-                    className="form-input pl-10 py-2.5"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full flex justify-center py-3 px-4 rounded-lg shadow-sm text-sm font-bold text-white bg-[var(--color-sidebar)] hover:bg-[var(--color-sidebar-hover)] disabled:opacity-50 transition-all cursor-pointer"
-              >
-                {loading ? 'Memproses...' : 'Masuk Ujian'}
-              </button>
-            </form>
-
-            <div className="mt-6 text-center text-sm text-surface-500">
-              Admin atau Guru?{' '}
-              <Link to="/login" className="font-semibold text-primary-600 hover:underline">
-                Login Backoffice
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
+  const panelDetails = (
+    <div>
+      <h2 className="text-sm font-semibold text-white">Sebelum Memulai Ujian</h2>
+      <ol className="mt-3.5 space-y-3 text-sm text-primary-100">
+        {EXAM_TIPS.map((tip, index) => (
+          <li key={tip} className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/25 text-xs font-semibold text-white">
+              {index + 1}
+            </span>
+            <span className="leading-relaxed">{tip}</span>
+          </li>
+        ))}
+      </ol>
     </div>
+  );
+
+  const mobileNotice = (
+    <details className="group rounded-xl border border-surface-200 bg-white">
+      <summary className="flex min-h-[44px] items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-surface-700 list-none select-none">
+        <span>Panduan sebelum memulai ujian</span>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 text-surface-500 transition-transform duration-150 group-open:rotate-180"
+        />
+      </summary>
+      <div className="border-t border-surface-200 px-4 py-3">
+        <ol className="space-y-2 text-xs text-surface-600 leading-relaxed list-decimal list-inside">
+          {EXAM_TIPS.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ol>
+      </div>
+    </details>
+  );
+
+  return (
+    <AuthLayout
+      variant="student"
+      appName={appName}
+      logoSrc={logoSrc}
+      panelTitle={appName}
+      panelDescription="Platform Computer Based Test untuk pelaksanaan ujian yang tertib, aman, dan ringan di berbagai perangkat."
+      panelDetails={panelDetails}
+      mobileNotice={mobileNotice}
+      formTitle="Masuk Peserta Ujian"
+      formSubtitle="Masukkan NISN atau Nomor Peserta dan password dari panitia ujian."
+    >
+      <AuthAlert message={alertState.message} variant={alertState.variant} />
+
+      <form className="space-y-5" onSubmit={handleSubmit} noValidate>
+        <div>
+          <label htmlFor="nisn" className="block text-sm font-medium text-surface-800 mb-1.5">
+            NISN / Nomor Peserta
+          </label>
+          <div className="relative">
+            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
+              <UserIcon aria-hidden="true" className="h-5 w-5 text-surface-500" />
+            </div>
+            <input
+              ref={nisnInputRef}
+              id="nisn"
+              name="nisn"
+              type="text"
+              value={nisn}
+              onChange={(e) => {
+                setNisn(e.target.value);
+                if (fieldErrors.nisn) setFieldErrors((prev) => ({ ...prev, nisn: '' }));
+              }}
+              disabled={loading}
+              required
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Contoh: 2024001"
+              aria-invalid={Boolean(fieldErrors.nisn) || undefined}
+              aria-describedby={fieldErrors.nisn ? 'nisn-error' : undefined}
+              className={`auth-input pl-11 ${fieldErrors.nisn ? 'auth-input--error' : ''}`}
+            />
+          </div>
+          {fieldErrors.nisn && (
+            <p id="nisn-error" className="mt-1.5 text-xs font-medium text-danger-700">
+              {fieldErrors.nisn}
+            </p>
+          )}
+        </div>
+
+        <PasswordField
+          id="password"
+          label="Password"
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: '' }));
+          }}
+          disabled={loading}
+          inputRef={passwordInputRef}
+          hasError={Boolean(alertState.message && alertState.variant === 'error')}
+          errorText={fieldErrors.password}
+          placeholder="Masukkan password"
+        />
+
+        <button
+          type="submit"
+          disabled={loading}
+          aria-busy={loading}
+          className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-sidebar)] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-sidebar-hover)] disabled:opacity-60"
+        >
+          {loading && (
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin text-white"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+              <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+            </svg>
+          )}
+          <span>{loading ? 'Memverifikasi...' : 'Masuk ke Ruang Ujian'}</span>
+        </button>
+      </form>
+    </AuthLayout>
   );
 }

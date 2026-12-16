@@ -1,114 +1,83 @@
-import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import {
-  HomeIcon,
-  ArrowLeftOnRectangleIcon,
-  Bars3Icon,
-  XMarkIcon,
-  UserCircleIcon,
-} from '@heroicons/react/24/outline';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../stores/useAuthStore';
 
 export default function StudentLayout({ children }) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const location = useLocation();
   const navigate = useNavigate();
   const { user, publicSetting, logout } = useAuthStore();
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const logoSrc = publicSetting?.app_logo ? `/storage/settings/${publicSetting.app_logo}` : '/logo_yume.png';
+  const appName = publicSetting?.app_name || 'YUME CBT';
+  const [resolvedLogo, setResolvedLogo] = useState(logoSrc);
+
+  useEffect(() => {
+    setResolvedLogo(logoSrc);
+  }, [logoSrc]);
+
+  const handleLogoError = () => {
+    if (resolvedLogo !== '/logo_yume.png') {
+      setResolvedLogo('/logo_yume.png');
+    }
+  };
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/');
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate('/');
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-surface-50">
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-surface-900/80 md:hidden backdrop-blur-xs"
-          onClick={() => setMobileMenuOpen(false)}
-        />
-      )}
-
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[var(--color-sidebar)] text-white shadow-xl transition-transform duration-300 md:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        {mobileMenuOpen && (
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="absolute top-3 -right-11 p-1.5 text-white bg-surface-800 rounded-md shadow md:hidden"
-          >
-            <XMarkIcon className="w-6 h-6" />
-          </button>
-        )}
-
-        <div className="flex flex-col items-center justify-center shrink-0 border-b border-white/10 px-4 py-5">
-          <img
-            src={logoSrc}
-            alt={publicSetting?.app_name || 'YUME CBT'}
-            className="h-14 w-auto object-contain"
-          />
-          <span className="mt-1.5 text-xs font-semibold text-white/80 tracking-wide">
-            {publicSetting?.app_name || 'YUME CBT'}
-          </span>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto py-6 px-4 space-y-1">
+    <div className="min-h-dvh bg-surface-50 flex flex-col font-sans overflow-x-hidden">
+      <header className="sticky top-0 z-20 bg-[var(--color-sidebar)] text-white">
+        <div className="mx-auto flex min-h-[64px] max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
           <Link
             to="/student/dashboard"
-            onClick={() => setMobileMenuOpen(false)}
-            className={`sidebar-link ${
-              location.pathname === '/student/dashboard' ? 'sidebar-link--active' : ''
-            }`}
+            className="flex min-w-0 items-center gap-3 rounded-lg py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <HomeIcon className="w-5 h-5 shrink-0" />
-            Beranda Ujian
+            <img
+              src={resolvedLogo}
+              alt=""
+              aria-hidden="true"
+              width={40}
+              height={40}
+              onError={handleLogoError}
+              className="h-9 w-auto max-w-[84px] shrink-0 rounded-md object-contain"
+            />
+            <span className="truncate text-sm font-semibold tracking-[-0.01em] text-white sm:text-[15px]">
+              {appName}
+            </span>
           </Link>
-        </nav>
 
-        <div className="shrink-0 p-4 border-t border-white/10">
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="sidebar-link w-full text-left hover:text-danger-300 cursor-pointer"
-          >
-            <ArrowLeftOnRectangleIcon className="w-5 h-5 shrink-0" />
-            Logout
-          </button>
-        </div>
-      </aside>
+          <div className="flex shrink-0 items-center gap-3 sm:gap-4">
+            <div className="text-right leading-tight">
+              <p className="max-w-[132px] truncate text-xs font-semibold text-white sm:max-w-[240px] sm:text-sm">
+                {user?.name || 'Peserta'}
+              </p>
+              <p className="mt-0.5 text-[11px] font-medium text-primary-100 tabular-nums sm:text-xs">
+                NISN {user?.nisn || '-'}
+              </p>
+            </div>
 
-      <div className="md:pl-[260px] flex flex-col min-h-screen">
-        <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center justify-between border-b border-surface-200/70 bg-white/90 backdrop-blur-xl px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="-m-2 p-2 text-surface-500 hover:text-surface-800 md:hidden"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-white/30 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 sm:px-4 sm:text-sm"
             >
-              <Bars3Icon className="h-6 w-6" />
+              {loggingOut ? 'Keluar...' : 'Keluar'}
             </button>
-            <h2 className="text-sm font-medium text-surface-500">
-              Selamat datang, <span className="text-surface-900 font-bold">{user?.name || 'Peserta'}</span>
-            </h2>
           </div>
+        </div>
+      </header>
 
-          <div className="flex items-center gap-2 text-sm text-surface-600">
-            <UserCircleIcon className="h-7 w-7 text-surface-400" />
-            <span className="hidden sm:inline font-semibold text-surface-800">
-              NISN: {user?.nisn || '-'}
-            </span>
-          </div>
-        </header>
-
-        <main className="py-6 md:py-8 flex-grow">
-          <div className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">{children}</div>
-        </main>
-      </div>
+      <main className="flex-1 py-6 sm:py-8">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">{children}</div>
+      </main>
     </div>
   );
 }
