@@ -77,9 +77,14 @@ func main() {
 }
 
 func runSetup(ctx context.Context, pool *pgxpool.Pool, count int, token string) error {
+	var schoolID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM schools ORDER BY id ASC LIMIT 1`).Scan(&schoolID); err != nil {
+		return fmt.Errorf("default school not found: %w", err)
+	}
+
 	var minSubmit bool
 	var autoRefresh bool
-	if err := pool.QueryRow(ctx, `SELECT enable_min_time_submit, enable_auto_refresh_token FROM settings ORDER BY id ASC LIMIT 1`).Scan(&minSubmit, &autoRefresh); err == nil {
+	if err := pool.QueryRow(ctx, `SELECT enable_min_time_submit, enable_auto_refresh_token FROM settings WHERE school_id = $1 LIMIT 1`, schoolID).Scan(&minSubmit, &autoRefresh); err == nil {
 		if minSubmit {
 			log.Println("PERINGATAN: settings.enable_min_time_submit=TRUE; submit cepat di k6 dapat menerima 422 MIN_SUBMIT_TIME.")
 		}
@@ -88,27 +93,27 @@ func runSetup(ctx context.Context, pool *pgxpool.Pool, count int, token string) 
 		}
 	}
 
-	lessonID, err := ensureLesson(ctx, pool)
+	lessonID, err := ensureLesson(ctx, pool, schoolID)
 	if err != nil {
 		return err
 	}
-	classroomID, err := ensureClassroom(ctx, pool)
+	classroomID, err := ensureClassroom(ctx, pool, schoolID)
 	if err != nil {
 		return err
 	}
-	questionIDs, err := ensureQuestions(ctx, pool, lessonID, classroomID)
+	questionIDs, err := ensureQuestions(ctx, pool, schoolID, lessonID, classroomID)
 	if err != nil {
 		return err
 	}
-	examID, err := ensureExam(ctx, pool, lessonID, classroomID, questionIDs)
+	examID, err := ensureExam(ctx, pool, schoolID, lessonID, classroomID, questionIDs)
 	if err != nil {
 		return err
 	}
-	sessionID, err := ensureSession(ctx, pool, examID, token)
+	sessionID, err := ensureSession(ctx, pool, schoolID, examID, token)
 	if err != nil {
 		return err
 	}
-	studentIDs, createdStudents, err := ensureStudents(ctx, pool, classroomID, count)
+	studentIDs, createdStudents, err := ensureStudents(ctx, pool, schoolID, classroomID, count)
 	if err != nil {
 		return err
 	}
@@ -182,29 +187,29 @@ func runCleanup(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func ensureLesson(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+func ensureLesson(ctx context.Context, pool *pgxpool.Pool, schoolID int64) (int64, error) {
 	var id int64
-	if err := pool.QueryRow(ctx, `SELECT id FROM lessons WHERE title = $1 LIMIT 1`, loadLessonTitle).Scan(&id); err == nil {
+	if err := pool.QueryRow(ctx, `SELECT id FROM lessons WHERE school_id = $1 AND title = $2 LIMIT 1`, schoolID, loadLessonTitle).Scan(&id); err == nil {
 		return id, nil
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO lessons (title) VALUES ($1) RETURNING id`, loadLessonTitle).Scan(&id); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO lessons (school_id, title) VALUES ($1, $2) RETURNING id`, schoolID, loadLessonTitle).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, nil
 }
 
-func ensureClassroom(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+func ensureClassroom(ctx context.Context, pool *pgxpool.Pool, schoolID int64) (int64, error) {
 	var id int64
-	if err := pool.QueryRow(ctx, `SELECT id FROM classrooms WHERE title = $1 LIMIT 1`, loadClassTitle).Scan(&id); err == nil {
+	if err := pool.QueryRow(ctx, `SELECT id FROM classrooms WHERE school_id = $1 AND title = $2 LIMIT 1`, schoolID, loadClassTitle).Scan(&id); err == nil {
 		return id, nil
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO classrooms (title) VALUES ($1) RETURNING id`, loadClassTitle).Scan(&id); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO classrooms (school_id, title) VALUES ($1, $2) RETURNING id`, schoolID, loadClassTitle).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, nil
 }
 
-func ensureQuestions(ctx context.Context, pool *pgxpool.Pool, lessonID, classroomID int64) ([]int64, error) {
+func ensureQuestions(ctx context.Context, pool *pgxpool.Pool, schoolID, lessonID, classroomID int64) ([]int64, error) {
 	type qSpec struct {
 		qType    string
 		question string
@@ -249,10 +254,10 @@ func ensureQuestions(ctx context.Context, pool *pgxpool.Pool, lessonID, classroo
 			return v
 		}
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO questions (lesson_id, classroom_id, type, difficulty, kompetensi, question, option_1, option_2, option_3, option_4, option_5, answer)
-			VALUES ($1, $2, $3, 'mudah', $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+			INSERT INTO questions (school_id, lesson_id, classroom_id, type, difficulty, kompetensi, question, option_1, option_2, option_3, option_4, option_5, answer)
+			VALUES ($1, $2, $3, $4, 'mudah', $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
 			RETURNING id
-		`, lessonID, classroomID, s.qType, loadKompetensi, s.question,
+		`, schoolID, lessonID, classroomID, s.qType, loadKompetensi, s.question,
 			opt(s.opts[0]), opt(s.opts[1]), opt(s.opts[2]), opt(s.opts[3]), opt(s.opts[4]), string(ansJSON),
 		).Scan(&id); err != nil {
 			return nil, err
@@ -262,16 +267,16 @@ func ensureQuestions(ctx context.Context, pool *pgxpool.Pool, lessonID, classroo
 	return ids, nil
 }
 
-func ensureExam(ctx context.Context, pool *pgxpool.Pool, lessonID, classroomID int64, questionIDs []int64) (int64, error) {
+func ensureExam(ctx context.Context, pool *pgxpool.Pool, schoolID, lessonID, classroomID int64, questionIDs []int64) (int64, error) {
 	weights := `{"pg":40,"pg_kompleks":20,"benar_salah":20,"menjodohkan":10,"isian":10,"uraian":0}`
 	var examID int64
-	err := pool.QueryRow(ctx, `SELECT id FROM exams WHERE title = $1 LIMIT 1`, loadExamTitle).Scan(&examID)
+	err := pool.QueryRow(ctx, `SELECT id FROM exams WHERE school_id = $1 AND title = $2 LIMIT 1`, schoolID, loadExamTitle).Scan(&examID)
 	if err != nil {
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO exams (title, lesson_id, duration, description, random_question, random_answer, show_answer, question_weights)
-			VALUES ($1, $2, 90, 'Paket ujian otomatis untuk load test k6 500 siswa', 'Y', 'Y', 'Y', $3::jsonb)
+			INSERT INTO exams (school_id, title, lesson_id, duration, description, random_question, random_answer, show_answer, question_weights)
+			VALUES ($1, $2, $3, 90, 'Paket ujian otomatis untuk load test k6 500 siswa', 'Y', 'Y', 'Y', $4::jsonb)
 			RETURNING id
-		`, loadExamTitle, lessonID, weights).Scan(&examID); err != nil {
+		`, schoolID, loadExamTitle, lessonID, weights).Scan(&examID); err != nil {
 			return 0, err
 		}
 	}
@@ -296,7 +301,7 @@ func ensureExam(ctx context.Context, pool *pgxpool.Pool, lessonID, classroomID i
 	return examID, nil
 }
 
-func ensureSession(ctx context.Context, pool *pgxpool.Pool, examID int64, token string) (int64, error) {
+func ensureSession(ctx context.Context, pool *pgxpool.Pool, schoolID, examID int64, token string) (int64, error) {
 	now := time.Now()
 	startTime := now.Add(-10 * time.Minute)
 	endTime := now.Add(6 * time.Hour)
@@ -313,16 +318,16 @@ func ensureSession(ctx context.Context, pool *pgxpool.Pool, examID int64, token 
 	}
 
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO exam_sessions (exam_id, title, token, token_last_refreshed_at, start_time, end_time)
-		VALUES ($1, $2, $3, NOW(), $4, $5)
+		INSERT INTO exam_sessions (school_id, exam_id, title, token, token_last_refreshed_at, start_time, end_time)
+		VALUES ($1, $2, $3, $4, NOW(), $5, $6)
 		RETURNING id
-	`, examID, loadSessionTitle, token, startTime, endTime).Scan(&sessionID); err != nil {
+	`, schoolID, examID, loadSessionTitle, token, startTime, endTime).Scan(&sessionID); err != nil {
 		return 0, err
 	}
 	return sessionID, nil
 }
 
-func ensureStudents(ctx context.Context, pool *pgxpool.Pool, classroomID int64, count int) ([]int64, int, error) {
+func ensureStudents(ctx context.Context, pool *pgxpool.Pool, schoolID, classroomID int64, count int) ([]int64, int, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -343,10 +348,10 @@ func ensureStudents(ctx context.Context, pool *pgxpool.Pool, classroomID int64, 
 		err := tx.QueryRow(ctx, `SELECT id FROM students WHERE nisn = $1 LIMIT 1`, nisn).Scan(&sid)
 		if err != nil {
 			if err := tx.QueryRow(ctx, `
-				INSERT INTO students (classroom_id, nisn, name, password, gender)
-				VALUES ($1, $2, $3, 'password123', $4)
+				INSERT INTO students (school_id, classroom_id, nisn, name, password, gender)
+				VALUES ($1, $2, $3, $4, 'password123', $5)
 				RETURNING id
-			`, classroomID, nisn, name, gender).Scan(&sid); err != nil {
+			`, schoolID, classroomID, nisn, name, gender).Scan(&sid); err != nil {
 				return nil, created, err
 			}
 			created++

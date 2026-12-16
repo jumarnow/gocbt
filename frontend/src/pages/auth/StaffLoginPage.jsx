@@ -35,6 +35,7 @@ export default function StaffLoginPage() {
   }, [appName]);
 
   useEffect(() => {
+    if (user?.role === 'superadmin') navigate('/superadmin/dashboard', { replace: true });
     if (user?.role === 'admin') navigate('/admin/dashboard', { replace: true });
     if (user?.role === 'guru') navigate('/guru/dashboard', { replace: true });
     if (user?.role === 'student') navigate('/student/dashboard', { replace: true });
@@ -71,9 +72,18 @@ export default function StaffLoginPage() {
 
     try {
       const data = await authApi.staffLogin({ email: trimmedEmail, password });
-      setSession(data.token, data.user);
+      setSession(data.token, data.user, {
+        school_setting: data.school_setting,
+        license: data.license ?? null,
+      });
       toast.success(`Selamat datang, ${data.user.name}`);
-      navigate(data.user.role === 'guru' ? '/guru/dashboard' : '/admin/dashboard');
+      if (data.user.role === 'superadmin') {
+        navigate('/superadmin/dashboard');
+      } else if (data.user.role === 'guru') {
+        navigate('/guru/dashboard');
+      } else {
+        navigate('/admin/dashboard');
+      }
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Email atau Password salah.');
       setPassword('');

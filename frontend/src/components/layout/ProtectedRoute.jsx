@@ -18,6 +18,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
   }
 
   if (!allowedRoles.includes(user.role)) {
+    if (user.role === 'superadmin') return <Navigate to="/superadmin/dashboard" replace />;
     if (user.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
     if (user.role === 'guru') return <Navigate to="/guru/dashboard" replace />;
     return <Navigate to="/student/dashboard" replace />;

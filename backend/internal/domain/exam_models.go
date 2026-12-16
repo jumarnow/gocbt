@@ -12,6 +12,7 @@ type MatchingPair struct {
 
 type Question struct {
 	ID           int64           `json:"id"`
+	SchoolID     int64           `json:"school_id"`
 	LessonID     *int64          `json:"lesson_id"`
 	ClassroomID  *int64          `json:"classroom_id"`
 	Type         string          `json:"type"`       // pg | pg_kompleks | benar_salah | menjodohkan | isian | uraian
@@ -40,6 +41,7 @@ type QuestionWeights map[string]float64
 
 type Exam struct {
 	ID              int64           `json:"id"`
+	SchoolID        int64           `json:"school_id"`
 	Title           string          `json:"title"`
 	LessonID        int64           `json:"lesson_id"`
 	Duration        int             `json:"duration"`
@@ -57,6 +59,7 @@ type Exam struct {
 
 type ExamSession struct {
 	ID                   int64       `json:"id"`
+	SchoolID             int64       `json:"school_id"`
 	ExamID               int64       `json:"exam_id"`
 	Title                string      `json:"title"`
 	Token                string      `json:"token"`

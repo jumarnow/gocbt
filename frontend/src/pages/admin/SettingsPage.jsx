@@ -186,7 +186,7 @@ export default function SettingsPage() {
           </div>
           <p className="text-sm text-surface-600">
             Menghapus seluruh data mata pelajaran, kelas, siswa, akun guru, bank soal, ujian, sesi,
-            jawaban, dan laporan nilai. Akun Administrator dan pengaturan aplikasi tetap dipertahankan.
+            jawaban, dan laporan nilai pada sekolah ini. Akun Administrator dan pengaturan sekolah tetap dipertahankan.
           </p>
           <button
             type="button"

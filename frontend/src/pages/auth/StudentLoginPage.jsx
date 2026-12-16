@@ -44,6 +44,7 @@ export default function StudentLoginPage() {
 
   useEffect(() => {
     if (user?.role === 'student') navigate('/student/dashboard', { replace: true });
+    if (user?.role === 'superadmin') navigate('/superadmin/dashboard', { replace: true });
     if (user?.role === 'admin') navigate('/admin/dashboard', { replace: true });
     if (user?.role === 'guru') navigate('/guru/dashboard', { replace: true });
   }, [user, navigate]);
@@ -73,7 +74,7 @@ export default function StudentLoginPage() {
 
     try {
       const data = await authApi.studentLogin({ nisn: trimmedNisn, password });
-      setSession(data.token, data.user);
+      setSession(data.token, data.user, { school_setting: data.school_setting });
       toast.success(`Selamat datang, ${data.user.name}`);
       navigate('/student/dashboard');
     } catch (err) {

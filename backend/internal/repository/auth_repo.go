@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"cbt-backend/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -10,6 +11,12 @@ import (
 )
 
 var ErrNotFound = errors.New("record not found")
+
+type SchoolSubscriptionMeta struct {
+	IsActive    bool
+	MaxStudents *int
+	ExpiredAt   *time.Time
+}
 
 type AuthRepository struct {
 	pool *pgxpool.Pool
@@ -22,34 +29,70 @@ func NewAuthRepository(pool *pgxpool.Pool) *AuthRepository {
 func (r *AuthRepository) FindUserByEmail(ctx context.Context, email string) (*domain.User, string, error) {
 	var u domain.User
 	var passwordHash string
+	var scID *int64
+	var scName, scCode *string
+	var scActive *bool
+
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, name, email, role, password, created_at, updated_at
-		FROM users
-		WHERE email = $1
+		SELECT u.id, u.school_id, u.name, u.email, u.role, u.password, u.created_at, u.updated_at,
+		       sc.id, sc.name, sc.code, sc.is_active
+		FROM users u
+		LEFT JOIN schools sc ON sc.id = u.school_id
+		WHERE LOWER(u.email) = LOWER($1)
 		LIMIT 1
-	`, email).Scan(&u.ID, &u.Name, &u.Email, &u.Role, &passwordHash, &u.CreatedAt, &u.UpdatedAt)
+	`, email).Scan(
+		&u.ID, &u.SchoolID, &u.Name, &u.Email, &u.Role, &passwordHash, &u.CreatedAt, &u.UpdatedAt,
+		&scID, &scName, &scCode, &scActive,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {
 		return nil, "", err
 	}
+	if scID != nil && scName != nil {
+		active := scActive != nil && *scActive
+		u.School = &domain.SchoolSummary{
+			ID:       *scID,
+			Name:     *scName,
+			Code:     scCode,
+			IsActive: active,
+		}
+	}
 	return &u, passwordHash, nil
 }
 
 func (r *AuthRepository) FindUserByID(ctx context.Context, id int64) (*domain.User, error) {
 	var u domain.User
+	var scID *int64
+	var scName, scCode *string
+	var scActive *bool
+
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, name, email, role, created_at, updated_at
-		FROM users
-		WHERE id = $1
+		SELECT u.id, u.school_id, u.name, u.email, u.role, u.created_at, u.updated_at,
+		       sc.id, sc.name, sc.code, sc.is_active
+		FROM users u
+		LEFT JOIN schools sc ON sc.id = u.school_id
+		WHERE u.id = $1
 		LIMIT 1
-	`, id).Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	`, id).Scan(
+		&u.ID, &u.SchoolID, &u.Name, &u.Email, &u.Role, &u.CreatedAt, &u.UpdatedAt,
+		&scID, &scName, &scCode, &scActive,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if scID != nil && scName != nil {
+		active := scActive != nil && *scActive
+		u.School = &domain.SchoolSummary{
+			ID:       *scID,
+			Name:     *scName,
+			Code:     scCode,
+			IsActive: active,
+		}
 	}
 	return &u, nil
 }
@@ -96,7 +139,7 @@ func (r *AuthRepository) UpdateUserProfile(ctx context.Context, userID int64, na
 func (r *AuthRepository) UserEmailExistsExcluding(ctx context.Context, email string, excludeUserID int64) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND id <> $2)
+		SELECT EXISTS (SELECT 1 FROM users WHERE LOWER(email) = LOWER($1) AND id <> $2)
 	`, email, excludeUserID).Scan(&exists)
 	return exists, err
 }
@@ -104,33 +147,48 @@ func (r *AuthRepository) UserEmailExistsExcluding(ctx context.Context, email str
 func (r *AuthRepository) FindStudentByNISN(ctx context.Context, nisn string) (*domain.Student, string, error) {
 	var s domain.Student
 	var password string
+	var sc domain.SchoolSummary
+
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, classroom_id, nisn, name, password, gender, session_id, created_at, updated_at
-		FROM students
-		WHERE nisn = $1
+		SELECT s.id, s.school_id, s.classroom_id, s.nisn, s.name, s.password, s.gender, s.session_id, s.created_at, s.updated_at,
+		       sc.id, sc.name, sc.code, sc.is_active
+		FROM students s
+		JOIN schools sc ON sc.id = s.school_id
+		WHERE s.nisn = $1
 		LIMIT 1
-	`, nisn).Scan(&s.ID, &s.ClassroomID, &s.NISN, &s.Name, &password, &s.Gender, &s.SessionID, &s.CreatedAt, &s.UpdatedAt)
+	`, nisn).Scan(
+		&s.ID, &s.SchoolID, &s.ClassroomID, &s.NISN, &s.Name, &password, &s.Gender, &s.SessionID, &s.CreatedAt, &s.UpdatedAt,
+		&sc.ID, &sc.Name, &sc.Code, &sc.IsActive,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {
 		return nil, "", err
 	}
+	s.School = &sc
 	return &s, password, nil
 }
 
 func (r *AuthRepository) FindStudentByID(ctx context.Context, id int64) (*domain.Student, error) {
 	var s domain.Student
+	var clID *int64
+	var clTitle *string
+	var sc domain.SchoolSummary
+
 	err := r.pool.QueryRow(ctx, `
-		SELECT s.id, s.classroom_id, s.nisn, s.name, s.gender, s.session_id, s.created_at, s.updated_at,
-		       c.id, c.title
+		SELECT s.id, s.school_id, s.classroom_id, s.nisn, s.name, s.gender, s.session_id, s.created_at, s.updated_at,
+		       c.id, c.title,
+		       sc.id, sc.name, sc.code, sc.is_active
 		FROM students s
 		LEFT JOIN classrooms c ON c.id = s.classroom_id
+		JOIN schools sc ON sc.id = s.school_id
 		WHERE s.id = $1
 		LIMIT 1
 	`, id).Scan(
-		&s.ID, &s.ClassroomID, &s.NISN, &s.Name, &s.Gender, &s.SessionID, &s.CreatedAt, &s.UpdatedAt,
-		&id, new(string),
+		&s.ID, &s.SchoolID, &s.ClassroomID, &s.NISN, &s.Name, &s.Gender, &s.SessionID, &s.CreatedAt, &s.UpdatedAt,
+		&clID, &clTitle,
+		&sc.ID, &sc.Name, &sc.Code, &sc.IsActive,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -138,6 +196,10 @@ func (r *AuthRepository) FindStudentByID(ctx context.Context, id int64) (*domain
 	if err != nil {
 		return nil, err
 	}
+	if clID != nil && clTitle != nil {
+		s.Classroom = &domain.Classroom{ID: *clID, SchoolID: s.SchoolID, Title: *clTitle}
+	}
+	s.School = &sc
 	return &s, nil
 }
 
@@ -169,8 +231,47 @@ func (r *AuthRepository) GetPublicSetting(ctx context.Context) (*domain.PublicSe
 	return &s, nil
 }
 
+func (r *AuthRepository) GetSchoolPublicSetting(ctx context.Context, schoolID int64) (*domain.PublicSetting, error) {
+	var s domain.PublicSetting
+	err := r.pool.QueryRow(ctx, `SELECT app_name, app_logo FROM settings WHERE school_id = $1 LIMIT 1`, schoolID).Scan(&s.AppName, &s.AppLogo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var name string
+		if err2 := r.pool.QueryRow(ctx, `SELECT name FROM schools WHERE id = $1 LIMIT 1`, schoolID).Scan(&name); err2 == nil {
+			return &domain.PublicSetting{AppName: name}, nil
+		}
+		return &domain.PublicSetting{AppName: "YUME CBT"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
 func (r *AuthRepository) CountStudents(ctx context.Context) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM students`).Scan(&count)
 	return count, err
+}
+
+func (r *AuthRepository) CountStudentsBySchool(ctx context.Context, schoolID int64) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM students WHERE school_id = $1`, schoolID).Scan(&count)
+	return count, err
+}
+
+func (r *AuthRepository) GetSchoolSubscriptionMeta(ctx context.Context, schoolID int64) (*SchoolSubscriptionMeta, error) {
+	var meta SchoolSubscriptionMeta
+	err := r.pool.QueryRow(ctx, `
+		SELECT is_active, max_students, expired_at
+		FROM schools
+		WHERE id = $1
+		LIMIT 1
+	`, schoolID).Scan(&meta.IsActive, &meta.MaxStudents, &meta.ExpiredAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &meta, nil
 }

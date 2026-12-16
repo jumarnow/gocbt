@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"regexp"
 	"time"
@@ -11,8 +12,6 @@ import (
 	"cbt-backend/internal/domain"
 	"cbt-backend/internal/repository"
 )
-
-const studentCountCacheKey = "students_total_count"
 
 var dateOnlyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
@@ -30,116 +29,145 @@ func NewSubscriptionService(cfg *config.Config, cacheStore cache.Store, repo *re
 	}
 }
 
-func (s *SubscriptionService) GetExpiredAt() *time.Time {
-	raw := s.cfg.ExpiredAtRaw
-	if raw == "" {
-		return nil
-	}
-
-	if dateOnlyRe.MatchString(raw) {
-		if t, err := time.ParseInLocation("2006-01-02", raw, s.cfg.Location); err == nil {
-			endOfDay := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 0, s.cfg.Location)
-			return &endOfDay
-		}
-		return nil
-	}
-
-	layouts := []string{
-		time.RFC3339,
-		"2006-01-02 15:04:05",
-		"2006-01-02T15:04:05",
-		"2006-01-02 15:04",
-	}
-	for _, layout := range layouts {
-		if t, err := time.ParseInLocation(layout, raw, s.cfg.Location); err == nil {
-			return &t
-		}
-	}
-	return nil
+func schoolStudentCountCacheKey(schoolID int64) string {
+	return fmt.Sprintf("students_total_count:%d", schoolID)
 }
 
-func (s *SubscriptionService) IsExpired() bool {
-	expiredAt := s.GetExpiredAt()
-	if expiredAt == nil {
+func schoolMetaCacheKey(schoolID int64) string {
+	return fmt.Sprintf("school_sub_meta:%d", schoolID)
+}
+
+func (s *SubscriptionService) getSchoolMeta(ctx context.Context, schoolID int64) (*repository.SchoolSubscriptionMeta, error) {
+	key := schoolMetaCacheKey(schoolID)
+	if cached, ok := s.cache.Get(key); ok {
+		if meta, ok := cached.(*repository.SchoolSubscriptionMeta); ok && meta != nil {
+			return meta, nil
+		}
+	}
+
+	meta, err := s.repo.GetSchoolSubscriptionMeta(ctx, schoolID)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Set(key, meta, 1*time.Minute)
+	return meta, nil
+}
+
+func (s *SubscriptionService) IsSchoolActive(ctx context.Context, schoolID int64) bool {
+	meta, err := s.getSchoolMeta(ctx, schoolID)
+	if err != nil {
 		return false
 	}
-	return time.Now().In(s.cfg.Location).After(*expiredAt)
+	return meta.IsActive
 }
 
-func (s *SubscriptionService) GetCurrentStudentsCount(ctx context.Context) int64 {
-	if cached, ok := s.cache.Get(studentCountCacheKey); ok {
+func (s *SubscriptionService) IsSchoolExpired(ctx context.Context, schoolID int64) bool {
+	meta, err := s.getSchoolMeta(ctx, schoolID)
+	if err != nil || meta.ExpiredAt == nil {
+		return false
+	}
+	return time.Now().In(s.cfg.Location).After(*meta.ExpiredAt)
+}
+
+func (s *SubscriptionService) GetSchoolStudentsCount(ctx context.Context, schoolID int64) int64 {
+	key := schoolStudentCountCacheKey(schoolID)
+	if cached, ok := s.cache.Get(key); ok {
 		if n, ok := cached.(int64); ok {
 			return n
 		}
 	}
 
-	count, err := s.repo.CountStudents(ctx)
+	count, err := s.repo.CountStudentsBySchool(ctx, schoolID)
 	if err != nil {
 		return 0
 	}
-	s.cache.Set(studentCountCacheKey, count, 5*time.Minute)
+	s.cache.Set(key, count, 5*time.Minute)
 	return count
 }
 
-func (s *SubscriptionService) ClearStudentCountCache() {
-	s.cache.Delete(studentCountCacheKey)
+func (s *SubscriptionService) ClearSchoolCache(schoolID int64) {
+	s.cache.Delete(schoolMetaCacheKey(schoolID))
+	s.cache.Delete(schoolStudentCountCacheKey(schoolID))
 }
 
-func (s *SubscriptionService) GetRemainingStudentQuota(ctx context.Context) *int64 {
-	if s.cfg.MaxStudents == nil {
+func (s *SubscriptionService) ClearStudentCountCacheForSchool(schoolID int64) {
+	s.cache.Delete(schoolStudentCountCacheKey(schoolID))
+}
+
+func (s *SubscriptionService) GetRemainingStudentQuotaForSchool(ctx context.Context, schoolID int64) *int64 {
+	meta, err := s.getSchoolMeta(ctx, schoolID)
+	if err != nil || meta.MaxStudents == nil {
 		return nil
 	}
-	current := s.GetCurrentStudentsCount(ctx)
-	rem := int64(*s.cfg.MaxStudents) - current
+	current := s.GetSchoolStudentsCount(ctx, schoolID)
+	rem := int64(*meta.MaxStudents) - current
 	if rem < 0 {
 		rem = 0
 	}
 	return &rem
 }
 
-func (s *SubscriptionService) IsStudentLimitReached(ctx context.Context) bool {
-	rem := s.GetRemainingStudentQuota(ctx)
+func (s *SubscriptionService) IsStudentLimitReachedForSchool(ctx context.Context, schoolID int64) bool {
+	rem := s.GetRemainingStudentQuotaForSchool(ctx, schoolID)
 	if rem == nil {
 		return false
 	}
 	return *rem <= 0
 }
 
-func (s *SubscriptionService) GetLicenseInfo(ctx context.Context) domain.LicenseInfo {
-	expiredAt := s.GetExpiredAt()
+func (s *SubscriptionService) GetSchoolLicenseInfo(ctx context.Context, schoolID int64) domain.LicenseInfo {
+	meta, err := s.getSchoolMeta(ctx, schoolID)
+	if err != nil {
+		return domain.LicenseInfo{IsSchoolActive: false}
+	}
+
 	now := time.Now().In(s.cfg.Location)
 	isExpired := false
-
 	var expiredISO *string
 	var expiredFormatted *string
 	var daysRemaining *int
 
-	if expiredAt != nil {
-		isExpired = now.After(*expiredAt)
-		iso := expiredAt.Format(time.RFC3339)
-		fmtStr := expiredAt.Format("02 Jan 2006 15:04")
+	if meta.ExpiredAt != nil {
+		expLocal := meta.ExpiredAt.In(s.cfg.Location)
+		isExpired = now.After(expLocal)
+		iso := expLocal.Format(time.RFC3339)
+		fmtStr := expLocal.Format("02 Jan 2006 15:04")
 		expiredISO = &iso
 		expiredFormatted = &fmtStr
 
 		days := 0
 		if !isExpired {
-			days = int(math.Ceil(expiredAt.Sub(now).Seconds() / 86400.0))
+			days = int(math.Ceil(expLocal.Sub(now).Seconds() / 86400.0))
 		}
 		daysRemaining = &days
 	}
 
-	current := s.GetCurrentStudentsCount(ctx)
-	rem := s.GetRemainingStudentQuota(ctx)
-	limitReached := s.cfg.MaxStudents != nil && current >= int64(*s.cfg.MaxStudents)
+	current := s.GetSchoolStudentsCount(ctx, schoolID)
+	var rem *int64
+	if meta.MaxStudents != nil {
+		r := int64(*meta.MaxStudents) - current
+		if r < 0 {
+			r = 0
+		}
+		rem = &r
+	}
+	limitReached := meta.MaxStudents != nil && current >= int64(*meta.MaxStudents)
 
 	return domain.LicenseInfo{
+		IsSchoolActive:        meta.IsActive,
 		ExpiredAt:             expiredISO,
 		ExpiredAtFormatted:    expiredFormatted,
 		IsExpired:             isExpired,
 		DaysRemaining:         daysRemaining,
-		MaxStudents:           s.cfg.MaxStudents,
+		MaxStudents:           meta.MaxStudents,
 		CurrentStudents:       current,
 		RemainingStudentQuota: rem,
 		IsStudentLimitReached: limitReached,
+	}
+}
+
+func (s *SubscriptionService) GetDefaultLicenseInfo() domain.LicenseInfo {
+	return domain.LicenseInfo{
+		IsSchoolActive: true,
 	}
 }

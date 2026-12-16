@@ -32,6 +32,9 @@ const ReportAnalyzePage = lazy(() => import('./pages/admin/ReportAnalyzePage'));
 const PrintCardsPage = lazy(() => import('./pages/admin/PrintCardsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 const ProfilePage = lazy(() => import('./pages/admin/ProfilePage'));
+const SuperAdminDashboardPage = lazy(() => import('./pages/superadmin/SuperAdminDashboardPage'));
+const SchoolsPage = lazy(() => import('./pages/superadmin/SchoolsPage'));
+const SchoolAdminsPage = lazy(() => import('./pages/superadmin/SchoolAdminsPage'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -73,6 +76,12 @@ function AppRoutes() {
         <Routes>
           <Route path="/" element={<StudentLoginPage />} />
           <Route path="/login" element={<StaffLoginPage />} />
+
+          {/* Back-Office Superadmin Routes */}
+          <Route path="/superadmin/dashboard" element={<ProtectedRoute allowedRoles={['superadmin']}><SuperAdminDashboardPage /></ProtectedRoute>} />
+          <Route path="/superadmin/schools" element={<ProtectedRoute allowedRoles={['superadmin']}><SchoolsPage /></ProtectedRoute>} />
+          <Route path="/superadmin/school-admins" element={<ProtectedRoute allowedRoles={['superadmin']}><SchoolAdminsPage /></ProtectedRoute>} />
+          <Route path="/superadmin/profile" element={<ProtectedRoute allowedRoles={['superadmin']}><ProfilePage /></ProtectedRoute>} />
 
           {/* Admin Routes */}
           <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={['admin']}><DashboardPage /></ProtectedRoute>} />

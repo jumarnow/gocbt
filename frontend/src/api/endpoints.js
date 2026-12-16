@@ -50,6 +50,25 @@ export const adminApi = {
   },
 };
 
+export const superadminApi = {
+  getDashboard: () => api.get('/superadmin/dashboard').then((r) => r.data.data),
+
+  // Schools
+  listSchools: (params) => api.get('/superadmin/schools', { params }).then((r) => r.data),
+  listAllSchools: () => api.get('/superadmin/schools/all').then((r) => r.data.data || []),
+  getSchool: (id) => api.get(`/superadmin/schools/${id}`).then((r) => r.data.data),
+  createSchool: (payload) => api.post('/superadmin/schools', payload).then((r) => r.data),
+  updateSchool: (id, payload) => api.put(`/superadmin/schools/${id}`, payload).then((r) => r.data),
+  deleteSchool: (id) => api.delete(`/superadmin/schools/${id}`).then((r) => r.data),
+
+  // School Administrators
+  listSchoolAdmins: (params) => api.get('/superadmin/school-admins', { params }).then((r) => r.data),
+  createSchoolAdmin: (payload) => api.post('/superadmin/school-admins', payload).then((r) => r.data),
+  updateSchoolAdmin: (id, payload) =>
+    api.put(`/superadmin/school-admins/${id}`, payload).then((r) => r.data),
+  deleteSchoolAdmin: (id) => api.delete(`/superadmin/school-admins/${id}`).then((r) => r.data),
+};
+
 export const teacherApi = {
   listLessons: (params) => api.get('/guru/lessons', { params }).then((r) => r.data),
 };

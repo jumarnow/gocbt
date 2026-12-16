@@ -12,14 +12,15 @@ import (
 )
 
 type QuestionFilter struct {
-	Q              string
-	LessonID       *int64
+	SchoolID        int64
+	Q               string
+	LessonID        *int64
 	ClassroomFilter string // "", "general", or numeric classroom_id
-	Type           string
-	Difficulty     string
-	AllowedLessons []int64
-	Page           int
-	PerPage        int
+	Type            string
+	Difficulty      string
+	AllowedLessons  []int64
+	Page            int
+	PerPage         int
 }
 
 type QuestionRepository struct {
@@ -30,10 +31,22 @@ func NewQuestionRepository(pool *pgxpool.Pool) *QuestionRepository {
 	return &QuestionRepository{pool: pool}
 }
 
+func (r *QuestionRepository) LessonBelongsToSchool(ctx context.Context, schoolID, lessonID int64) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM lessons WHERE id = $1 AND school_id = $2)`, lessonID, schoolID).Scan(&ok)
+	return ok, err
+}
+
+func (r *QuestionRepository) ClassroomBelongsToSchool(ctx context.Context, schoolID, classroomID int64) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM classrooms WHERE id = $1 AND school_id = $2)`, classroomID, schoolID).Scan(&ok)
+	return ok, err
+}
+
 func (r *QuestionRepository) List(ctx context.Context, f QuestionFilter) ([]domain.Question, int64, error) {
-	where := []string{"1=1"}
-	args := []any{}
-	idx := 1
+	where := []string{"q.school_id = $1"}
+	args := []any{f.SchoolID}
+	idx := 2
 
 	if strings.TrimSpace(f.Q) != "" {
 		where = append(where, fmt.Sprintf("q.question ILIKE $%d", idx))
@@ -79,7 +92,7 @@ func (r *QuestionRepository) List(ctx context.Context, f QuestionFilter) ([]doma
 	offset := (f.Page - 1) * f.PerPage
 	args = append(args, f.PerPage, offset)
 	rows, err := r.pool.Query(ctx, fmt.Sprintf(`
-		SELECT q.id, q.lesson_id, q.classroom_id, q.type, q.difficulty, q.kompetensi,
+		SELECT q.id, q.school_id, q.lesson_id, q.classroom_id, q.type, q.difficulty, q.kompetensi,
 		       q.question, q.image,
 		       q.option_1, q.option_1_image,
 		       q.option_2, q.option_2_image,
@@ -112,9 +125,9 @@ func (r *QuestionRepository) List(ctx context.Context, f QuestionFilter) ([]doma
 	return items, total, rows.Err()
 }
 
-func (r *QuestionRepository) FindByID(ctx context.Context, id int64) (*domain.Question, error) {
+func (r *QuestionRepository) FindByID(ctx context.Context, schoolID, id int64) (*domain.Question, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT q.id, q.lesson_id, q.classroom_id, q.type, q.difficulty, q.kompetensi,
+		SELECT q.id, q.school_id, q.lesson_id, q.classroom_id, q.type, q.difficulty, q.kompetensi,
 		       q.question, q.image,
 		       q.option_1, q.option_1_image,
 		       q.option_2, q.option_2_image,
@@ -127,9 +140,9 @@ func (r *QuestionRepository) FindByID(ctx context.Context, id int64) (*domain.Qu
 		FROM questions q
 		LEFT JOIN lessons l ON l.id = q.lesson_id
 		LEFT JOIN classrooms c ON c.id = q.classroom_id
-		WHERE q.id = $1
+		WHERE q.id = $1 AND q.school_id = $2
 		LIMIT 1
-	`, id)
+	`, id, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -144,12 +157,12 @@ func (r *QuestionRepository) FindByID(ctx context.Context, id int64) (*domain.Qu
 	return scanQuestionRow(rows)
 }
 
-func (r *QuestionRepository) FindByIDs(ctx context.Context, ids []int64, allowedLessons []int64) ([]domain.Question, error) {
+func (r *QuestionRepository) FindByIDs(ctx context.Context, schoolID int64, ids []int64, allowedLessons []int64) ([]domain.Question, error) {
 	if len(ids) == 0 {
 		return []domain.Question{}, nil
 	}
 	query := `
-		SELECT id, lesson_id, classroom_id, type, difficulty, kompetensi,
+		SELECT id, school_id, lesson_id, classroom_id, type, difficulty, kompetensi,
 		       question, image,
 		       option_1, option_1_image,
 		       option_2, option_2_image,
@@ -158,11 +171,11 @@ func (r *QuestionRepository) FindByIDs(ctx context.Context, ids []int64, allowed
 		       option_5, option_5_image,
 		       answer, created_at, updated_at
 		FROM questions
-		WHERE id = ANY($1)
+		WHERE school_id = $1 AND id = ANY($2)
 	`
-	args := []any{ids}
+	args := []any{schoolID, ids}
 	if allowedLessons != nil {
-		query += ` AND lesson_id = ANY($2)`
+		query += ` AND lesson_id = ANY($3)`
 		args = append(args, allowedLessons)
 	}
 
@@ -177,7 +190,7 @@ func (r *QuestionRepository) FindByIDs(ctx context.Context, ids []int64, allowed
 		var q domain.Question
 		var rawAns []byte
 		if err := rows.Scan(
-			&q.ID, &q.LessonID, &q.ClassroomID, &q.Type, &q.Difficulty, &q.Kompetensi,
+			&q.ID, &q.SchoolID, &q.LessonID, &q.ClassroomID, &q.Type, &q.Difficulty, &q.Kompetensi,
 			&q.Question, &q.Image,
 			&q.Option1, &q.Option1Image,
 			&q.Option2, &q.Option2Image,
@@ -202,19 +215,19 @@ func (r *QuestionRepository) Create(ctx context.Context, q *domain.Question) (*d
 	var id int64
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO questions (
-			lesson_id, classroom_id, type, difficulty, kompetensi, question, image,
+			school_id, lesson_id, classroom_id, type, difficulty, kompetensi, question, image,
 			option_1, option_1_image, option_2, option_2_image,
 			option_3, option_3_image, option_4, option_4_image,
 			option_5, option_5_image, answer
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8, $9, $10, $11,
-			$12, $13, $14, $15,
-			$16, $17, $18::jsonb
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12,
+			$13, $14, $15, $16,
+			$17, $18, $19::jsonb
 		)
 		RETURNING id
 	`,
-		q.LessonID, q.ClassroomID, q.Type, q.Difficulty, q.Kompetensi, q.Question, q.Image,
+		q.SchoolID, q.LessonID, q.ClassroomID, q.Type, q.Difficulty, q.Kompetensi, q.Question, q.Image,
 		q.Option1, q.Option1Image, q.Option2, q.Option2Image,
 		q.Option3, q.Option3Image, q.Option4, q.Option4Image,
 		q.Option5, q.Option5Image, string(ansBytes),
@@ -222,7 +235,7 @@ func (r *QuestionRepository) Create(ctx context.Context, q *domain.Question) (*d
 	if err != nil {
 		return nil, err
 	}
-	return r.FindByID(ctx, id)
+	return r.FindByID(ctx, q.SchoolID, id)
 }
 
 func (r *QuestionRepository) Update(ctx context.Context, q *domain.Question) (*domain.Question, error) {
@@ -240,12 +253,12 @@ func (r *QuestionRepository) Update(ctx context.Context, q *domain.Question) (*d
 			option_4 = $14, option_4_image = $15,
 			option_5 = $16, option_5_image = $17,
 			answer = $18::jsonb, updated_at = NOW()
-		WHERE id = $19
+		WHERE id = $19 AND school_id = $20
 	`,
 		q.LessonID, q.ClassroomID, q.Type, q.Difficulty, q.Kompetensi, q.Question, q.Image,
 		q.Option1, q.Option1Image, q.Option2, q.Option2Image,
 		q.Option3, q.Option3Image, q.Option4, q.Option4Image,
-		q.Option5, q.Option5Image, string(ansBytes), q.ID,
+		q.Option5, q.Option5Image, string(ansBytes), q.ID, q.SchoolID,
 	)
 	if err != nil {
 		return nil, err
@@ -253,17 +266,17 @@ func (r *QuestionRepository) Update(ctx context.Context, q *domain.Question) (*d
 	if tag.RowsAffected() == 0 {
 		return nil, ErrNotFound
 	}
-	return r.FindByID(ctx, q.ID)
+	return r.FindByID(ctx, q.SchoolID, q.ID)
 }
 
-func (r *QuestionRepository) DeleteByIDs(ctx context.Context, ids []int64, allowedLessons []int64) error {
+func (r *QuestionRepository) DeleteByIDs(ctx context.Context, schoolID int64, ids []int64, allowedLessons []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	query := `DELETE FROM questions WHERE id = ANY($1)`
-	args := []any{ids}
+	query := `DELETE FROM questions WHERE school_id = $1 AND id = ANY($2)`
+	args := []any{schoolID, ids}
 	if allowedLessons != nil {
-		query += ` AND lesson_id = ANY($2)`
+		query += ` AND lesson_id = ANY($3)`
 		args = append(args, allowedLessons)
 	}
 	tag, err := r.pool.Exec(ctx, query, args...)
@@ -285,7 +298,7 @@ func scanQuestionRow(rows pgx.Rows) (*domain.Question, error) {
 	var classTitle *string
 
 	if err := rows.Scan(
-		&q.ID, &q.LessonID, &q.ClassroomID, &q.Type, &q.Difficulty, &q.Kompetensi,
+		&q.ID, &q.SchoolID, &q.LessonID, &q.ClassroomID, &q.Type, &q.Difficulty, &q.Kompetensi,
 		&q.Question, &q.Image,
 		&q.Option1, &q.Option1Image,
 		&q.Option2, &q.Option2Image,
@@ -305,10 +318,10 @@ func scanQuestionRow(rows pgx.Rows) (*domain.Question, error) {
 		q.Answer = json.RawMessage(`[]`)
 	}
 	if lessonID != nil && lessonTitle != nil {
-		q.Lesson = &domain.Lesson{ID: *lessonID, Title: *lessonTitle}
+		q.Lesson = &domain.Lesson{ID: *lessonID, SchoolID: q.SchoolID, Title: *lessonTitle}
 	}
 	if classID != nil && classTitle != nil {
-		q.Classroom = &domain.Classroom{ID: *classID, Title: *classTitle}
+		q.Classroom = &domain.Classroom{ID: *classID, SchoolID: q.SchoolID, Title: *classTitle}
 	}
 	return &q, nil
 }

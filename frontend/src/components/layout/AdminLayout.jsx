@@ -12,6 +12,8 @@ import {
   SignalIcon,
   ChartBarIcon,
   IdentificationIcon,
+  BuildingLibraryIcon,
+  ShieldCheckIcon,
   Cog6ToothIcon,
   UserCircleIcon,
   ArrowLeftOnRectangleIcon,
@@ -52,10 +54,25 @@ export default function AdminLayout({ title, children }) {
     };
   }, [userMenuOpen]);
 
+  const isSuperAdmin = user?.role === 'superadmin';
   const isAdmin = user?.role === 'admin';
-  const prefix = isAdmin ? '/admin' : '/guru';
+  const prefix = isSuperAdmin ? '/superadmin' : isAdmin ? '/admin' : '/guru';
 
-  const navigationGroups = isAdmin
+  const navigationGroups = isSuperAdmin
+    ? [
+        {
+          label: null,
+          items: [{ name: 'Dashboard', href: '/superadmin/dashboard', icon: Squares2X2Icon }],
+        },
+        {
+          label: 'Manajemen Sekolah',
+          items: [
+            { name: 'Data Sekolah', href: '/superadmin/schools', icon: BuildingLibraryIcon },
+            { name: 'Admin Sekolah', href: '/superadmin/school-admins', icon: ShieldCheckIcon },
+          ],
+        },
+      ]
+    : isAdmin
     ? [
         {
           label: null,
@@ -158,7 +175,9 @@ export default function AdminLayout({ title, children }) {
               {publicSetting?.app_name || 'YUME CBT'}
             </div>
             <div className="truncate text-[10px] font-medium text-surface-400 uppercase tracking-wider leading-tight mt-0.5">
-              {isAdmin ? 'Admin Panel' : 'Panel Guru'}
+              {isSuperAdmin
+                ? 'Back-Office Panel'
+                : user?.school?.name || (isAdmin ? 'Admin Panel' : 'Panel Guru')}
             </div>
           </div>
         </div>
@@ -256,7 +275,8 @@ export default function AdminLayout({ title, children }) {
                       {user?.name || 'Pengguna'}
                     </p>
                     <p className="text-xs text-surface-500 truncate">
-                      {user?.email || (isAdmin ? 'Administrator' : 'Guru')}
+                      {user?.email ||
+                        (isSuperAdmin ? 'Back-Office Admin' : isAdmin ? 'Administrator' : 'Guru')}
                     </p>
                   </div>
 

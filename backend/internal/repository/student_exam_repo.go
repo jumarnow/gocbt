@@ -54,18 +54,20 @@ func (r *StudentExamRepository) TouchPresence(sessionID, studentID int64) {
 	r.cache.Set(PresenceCacheKey(sessionID, studentID), time.Now().Unix(), 90*time.Second)
 }
 
-func (r *StudentExamRepository) GetRuntimeSettings(ctx context.Context) (*domain.Setting, error) {
+func (r *StudentExamRepository) GetRuntimeSettings(ctx context.Context, schoolID int64) (*domain.Setting, error) {
 	var st domain.Setting
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, app_name, app_logo, enable_min_time_submit, min_time_submit,
+		SELECT id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
 		       enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time
-		FROM settings ORDER BY id ASC LIMIT 1
-	`).Scan(
-		&st.ID, &st.AppName, &st.AppLogo, &st.EnableMinTimeSubmit, &st.MinTimeSubmit,
+		FROM settings
+		WHERE school_id = $1
+		LIMIT 1
+	`, schoolID).Scan(
+		&st.ID, &st.SchoolID, &st.AppName, &st.AppLogo, &st.EnableMinTimeSubmit, &st.MinTimeSubmit,
 		&st.EnableAutoBlock, &st.EnableAutoRefreshToken, &st.AutoRefreshTokenTime,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &domain.Setting{AppName: "YUME CBT", AutoRefreshTokenTime: 15}, nil
+		return &domain.Setting{SchoolID: schoolID, AppName: "YUME CBT", AutoRefreshTokenTime: 15}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -185,9 +187,9 @@ func (r *StudentExamRepository) FindStudentExamContext(ctx context.Context, stud
 
 	err := r.pool.QueryRow(ctx, `
 		SELECT eg.id, eg.exam_id, eg.exam_session_id, eg.student_id, eg.created_at, eg.updated_at,
-		       e.id, e.title, e.lesson_id, e.duration, e.description, e.random_question, e.random_answer, e.show_answer, e.question_weights,
+		       e.id, e.school_id, e.title, e.lesson_id, e.duration, e.description, e.random_question, e.random_answer, e.show_answer, e.question_weights,
 		       l.id, l.title,
-		       es.id, es.exam_id, es.title, COALESCE(es.token, ''), es.token_last_refreshed_at, es.start_time, es.end_time, es.updated_at,
+		       es.id, es.school_id, es.exam_id, es.title, COALESCE(es.token, ''), es.token_last_refreshed_at, es.start_time, es.end_time, es.updated_at,
 		       (SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id = e.id) AS q_count
 		FROM exam_groups eg
 		JOIN exams e ON e.id = eg.exam_id
@@ -197,9 +199,9 @@ func (r *StudentExamRepository) FindStudentExamContext(ctx context.Context, stud
 		LIMIT 1
 	`, examGroupID, studentID).Scan(
 		&eg.ID, &eg.ExamID, &eg.ExamSessionID, &eg.StudentID, &eg.CreatedAt, &eg.UpdatedAt,
-		&ex.ID, &ex.Title, &ex.LessonID, &ex.Duration, &ex.Description, &ex.RandomQuestion, &ex.RandomAnswer, &ex.ShowAnswer, &weightsRaw,
+		&ex.ID, &ex.SchoolID, &ex.Title, &ex.LessonID, &ex.Duration, &ex.Description, &ex.RandomQuestion, &ex.RandomAnswer, &ex.ShowAnswer, &weightsRaw,
 		&l.ID, &l.Title,
-		&es.ID, &es.ExamID, &es.Title, &es.Token, &es.TokenLastRefreshedAt, &es.StartTime, &es.EndTime, &es.UpdatedAt,
+		&es.ID, &es.SchoolID, &es.ExamID, &es.Title, &es.Token, &es.TokenLastRefreshedAt, &es.StartTime, &es.EndTime, &es.UpdatedAt,
 		&qCount,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -458,7 +460,7 @@ func (r *StudentExamRepository) GetWorkspace(ctx context.Context, studentID, exa
 		return nil, ErrExamNotStarted
 	}
 
-	settings, err := r.GetRuntimeSettings(ctx)
+	settings, err := r.GetRuntimeSettings(ctx, ex.SchoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -637,11 +639,11 @@ func (r *StudentExamRepository) LeaveExam(
 	durationMs *int64,
 	submitted []SubmittedDraftAnswer,
 ) (leaveCount int, isBlocked bool, err error) {
-	eg, _, _, _, err := r.FindStudentExamContext(ctx, studentID, examGroupID)
+	eg, ex, _, _, err := r.FindStudentExamContext(ctx, studentID, examGroupID)
 	if err != nil {
 		return 0, false, err
 	}
-	settings, err := r.GetRuntimeSettings(ctx)
+	settings, err := r.GetRuntimeSettings(ctx, ex.SchoolID)
 	if err != nil {
 		return 0, false, err
 	}
@@ -716,7 +718,7 @@ func (r *StudentExamRepository) EndExam(
 	if err != nil {
 		return nil, err
 	}
-	settings, err := r.GetRuntimeSettings(ctx)
+	settings, err := r.GetRuntimeSettings(ctx, ex.SchoolID)
 	if err != nil {
 		return nil, err
 	}

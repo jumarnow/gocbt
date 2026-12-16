@@ -27,8 +27,12 @@ func NewExamHandler(cfg *config.Config, repo *repository.ExamRepository) *ExamHa
 // --- EXAMS ---
 
 func (h *ExamHandler) ListExams(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	q, page, perPage := parsePagination(r, 20)
-	items, total, err := h.repo.ListExams(r.Context(), q, teacherLessonScope(r), page, perPage)
+	items, total, err := h.repo.ListExams(r.Context(), schoolID, q, teacherLessonScope(r), page, perPage)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat data ujian.")
 		return
@@ -37,7 +41,11 @@ func (h *ExamHandler) ListExams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) ListAllExams(w http.ResponseWriter, r *http.Request) {
-	items, err := h.repo.ListAllExams(r.Context(), teacherLessonScope(r))
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.repo.ListAllExams(r.Context(), schoolID, teacherLessonScope(r))
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat daftar ujian.")
 		return
@@ -46,12 +54,16 @@ func (h *ExamHandler) ListAllExams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) ShowExam(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	exam, err := h.repo.FindExamByID(r.Context(), id)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
@@ -71,7 +83,7 @@ func (h *ExamHandler) ShowExam(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat soal ujian.")
 		return
 	}
-	available, err := h.repo.ListAvailableQuestions(r.Context(), exam.ID, exam.LessonID)
+	available, err := h.repo.ListAvailableQuestions(r.Context(), schoolID, exam.ID, exam.LessonID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat bank soal tersedia.")
 		return
@@ -88,15 +100,24 @@ func (h *ExamHandler) ShowExam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) CreateExam(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	req, errs := parseExamPayload(r)
 	if len(errs) > 0 {
 		response.ValidationError(w, "Validasi ujian gagal.", errs)
+		return
+	}
+	if errMap := h.validateExamRelations(r, schoolID, req.Exam.LessonID, req.ClassroomIDs); len(errMap) > 0 {
+		response.ValidationError(w, "Validasi ujian gagal.", errMap)
 		return
 	}
 	if scope := teacherLessonScope(r); scope != nil && !containsInt64(scope, req.Exam.LessonID) {
 		response.Error(w, http.StatusForbidden, "Anda tidak berhak membuat ujian pada mata pelajaran ini.")
 		return
 	}
+	req.Exam.SchoolID = schoolID
 
 	created, err := h.repo.CreateExam(r.Context(), req.Exam, req.ClassroomIDs)
 	if err != nil {
@@ -107,12 +128,16 @@ func (h *ExamHandler) CreateExam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) UpdateExam(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindExamByID(r.Context(), id)
+	existing, err := h.repo.FindExamByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
@@ -131,11 +156,16 @@ func (h *ExamHandler) UpdateExam(w http.ResponseWriter, r *http.Request) {
 		response.ValidationError(w, "Validasi ujian gagal.", errs)
 		return
 	}
+	if errMap := h.validateExamRelations(r, schoolID, req.Exam.LessonID, req.ClassroomIDs); len(errMap) > 0 {
+		response.ValidationError(w, "Validasi ujian gagal.", errMap)
+		return
+	}
 	if scope := teacherLessonScope(r); scope != nil && !containsInt64(scope, req.Exam.LessonID) {
 		response.Error(w, http.StatusForbidden, "Anda tidak berhak memindahkan ujian ke mata pelajaran ini.")
 		return
 	}
 	req.Exam.ID = id
+	req.Exam.SchoolID = schoolID
 
 	updated, err := h.repo.UpdateExam(r.Context(), req.Exam, req.ClassroomIDs)
 	if err != nil {
@@ -146,12 +176,16 @@ func (h *ExamHandler) UpdateExam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) DeleteExam(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindExamByID(r.Context(), id)
+	existing, err := h.repo.FindExamByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
@@ -164,7 +198,7 @@ func (h *ExamHandler) DeleteExam(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusForbidden, "Anda tidak berhak menghapus ujian ini.")
 		return
 	}
-	if err := h.repo.DeleteExam(r.Context(), id); err != nil {
+	if err := h.repo.DeleteExam(r.Context(), schoolID, id); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menghapus ujian.")
 		return
 	}
@@ -172,12 +206,16 @@ func (h *ExamHandler) DeleteExam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) AssignQuestionsRandom(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	exam, err := h.repo.FindExamByID(r.Context(), id)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
@@ -205,7 +243,7 @@ func (h *ExamHandler) AssignQuestionsRandom(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	added, err := h.repo.AssignQuestionsRandom(r.Context(), exam.ID, exam.LessonID, req.QuestionCount, req.ClassroomID, req.IncludeGeneral)
+	added, err := h.repo.AssignQuestionsRandom(r.Context(), schoolID, exam.ID, exam.LessonID, req.QuestionCount, req.ClassroomID, req.IncludeGeneral)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menambahkan soal acak.")
 		return
@@ -218,12 +256,16 @@ func (h *ExamHandler) AssignQuestionsRandom(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *ExamHandler) AssignQuestionsManual(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	exam, err := h.repo.FindExamByID(r.Context(), id)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
@@ -245,7 +287,7 @@ func (h *ExamHandler) AssignQuestionsManual(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	added, err := h.repo.AssignQuestionsManual(r.Context(), exam.ID, req.QuestionIDs)
+	added, err := h.repo.AssignQuestionsManual(r.Context(), schoolID, exam.ID, req.QuestionIDs)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menambahkan soal.")
 		return
@@ -254,13 +296,17 @@ func (h *ExamHandler) AssignQuestionsManual(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *ExamHandler) RemoveQuestion(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, ok1 := parseIDParam(r, "id")
 	questionID, ok2 := parseIDParam(r, "questionId")
 	if !ok1 || !ok2 {
 		response.Error(w, http.StatusBadRequest, "ID tidak valid.")
 		return
 	}
-	exam, err := h.repo.FindExamByID(r.Context(), examID)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, examID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -279,8 +325,12 @@ func (h *ExamHandler) RemoveQuestion(w http.ResponseWriter, r *http.Request) {
 // --- EXAM SESSIONS & ENROLLMENT ---
 
 func (h *ExamHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	q, page, perPage := parsePagination(r, 20)
-	items, total, err := h.repo.ListExamSessions(r.Context(), q, teacherLessonScope(r), page, perPage)
+	items, total, err := h.repo.ListExamSessions(r.Context(), schoolID, q, teacherLessonScope(r), page, perPage)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat sesi ujian.")
 		return
@@ -289,12 +339,16 @@ func (h *ExamHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) ShowSession(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	session, err := h.repo.FindExamSessionByID(r.Context(), id)
+	session, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
@@ -316,15 +370,19 @@ func (h *ExamHandler) ShowSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, "", map[string]any{
-		"session":          session,
-		"enrolled":         enrolled,
-		"enrolled_total":   total,
-		"enrolled_page":    page,
+		"session":           session,
+		"enrolled":          enrolled,
+		"enrolled_total":    total,
+		"enrolled_page":     page,
 		"enrolled_per_page": perPage,
 	})
 }
 
 func (h *ExamHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		Title     string `json:"title"`
 		ExamID    int64  `json:"exam_id"`
@@ -342,7 +400,7 @@ func (h *ExamHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exam, err := h.repo.FindExamByID(r.Context(), req.ExamID)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, req.ExamID)
 	if err != nil {
 		response.ValidationError(w, "Ujian tidak ditemukan.", map[string]string{"exam_id": "Ujian tidak ditemukan."})
 		return
@@ -352,7 +410,7 @@ func (h *ExamHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, err := h.repo.CreateExamSession(r.Context(), req.ExamID, req.Title, start, end)
+	created, err := h.repo.CreateExamSession(r.Context(), schoolID, req.ExamID, req.Title, start, end)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal membuat sesi ujian.")
 		return
@@ -361,12 +419,16 @@ func (h *ExamHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) UpdateSession(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindExamSessionByID(r.Context(), id)
+	existing, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -393,7 +455,7 @@ func (h *ExamHandler) UpdateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exam, err := h.repo.FindExamByID(r.Context(), req.ExamID)
+	exam, err := h.repo.FindExamByID(r.Context(), schoolID, req.ExamID)
 	if err != nil {
 		response.ValidationError(w, "Ujian tidak ditemukan.", map[string]string{"exam_id": "Ujian tidak ditemukan."})
 		return
@@ -403,7 +465,7 @@ func (h *ExamHandler) UpdateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := h.repo.UpdateExamSession(r.Context(), id, req.ExamID, req.Title, start, end)
+	updated, err := h.repo.UpdateExamSession(r.Context(), schoolID, id, req.ExamID, req.Title, start, end)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memperbarui sesi ujian.")
 		return
@@ -412,12 +474,16 @@ func (h *ExamHandler) UpdateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindExamSessionByID(r.Context(), id)
+	existing, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -426,7 +492,7 @@ func (h *ExamHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusForbidden, "Akses ditolak.")
 		return
 	}
-	if err := h.repo.DeleteExamSession(r.Context(), id); err != nil {
+	if err := h.repo.DeleteExamSession(r.Context(), schoolID, id); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menghapus sesi ujian.")
 		return
 	}
@@ -434,12 +500,16 @@ func (h *ExamHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindExamSessionByID(r.Context(), id)
+	existing, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -448,7 +518,7 @@ func (h *ExamHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusForbidden, "Akses ditolak.")
 		return
 	}
-	updated, err := h.repo.ForceRefreshSessionToken(r.Context(), id)
+	updated, err := h.repo.ForceRefreshSessionToken(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memperbarui token.")
 		return
@@ -457,12 +527,16 @@ func (h *ExamHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) ListEnrollable(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	session, err := h.repo.FindExamSessionByID(r.Context(), id)
+	session, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -472,7 +546,7 @@ func (h *ExamHandler) ListEnrollable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	students, err := h.repo.ListEnrollableStudents(r.Context(), session.ExamID, session.ID)
+	students, err := h.repo.ListEnrollableStudents(r.Context(), schoolID, session.ExamID, session.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat daftar siswa tersedia.")
 		return
@@ -484,12 +558,16 @@ func (h *ExamHandler) ListEnrollable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) StoreEnroll(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	session, err := h.repo.FindExamSessionByID(r.Context(), id)
+	session, err := h.repo.FindExamSessionByID(r.Context(), schoolID, id)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -507,7 +585,7 @@ func (h *ExamHandler) StoreEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	added, err := h.repo.EnrollStudents(r.Context(), session.ExamID, session.ID, req.StudentIDs)
+	added, err := h.repo.EnrollStudents(r.Context(), schoolID, session.ExamID, session.ID, req.StudentIDs)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal mendaftarkan peserta.")
 		return
@@ -516,13 +594,17 @@ func (h *ExamHandler) StoreEnroll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ExamHandler) DestroyEnroll(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	sessionID, ok1 := parseIDParam(r, "id")
 	groupID, ok2 := parseIDParam(r, "groupId")
 	if !ok1 || !ok2 {
 		response.Error(w, http.StatusBadRequest, "ID tidak valid.")
 		return
 	}
-	session, err := h.repo.FindExamSessionByID(r.Context(), sessionID)
+	session, err := h.repo.FindExamSessionByID(r.Context(), schoolID, sessionID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi ujian tidak ditemukan.")
 		return
@@ -536,6 +618,17 @@ func (h *ExamHandler) DestroyEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.OK(w, "Peserta berhasil dikeluarkan dari sesi.", nil)
+}
+
+func (h *ExamHandler) validateExamRelations(r *http.Request, schoolID, lessonID int64, classroomIDs []int64) map[string]string {
+	errs := map[string]string{}
+	if ok, err := h.repo.ValidateLessonInSchool(r.Context(), schoolID, lessonID); err != nil || !ok {
+		errs["lesson_id"] = "Mata pelajaran tidak ditemukan pada sekolah ini."
+	}
+	if ok, err := h.repo.ValidateClassroomsInSchool(r.Context(), schoolID, classroomIDs); err != nil || !ok {
+		errs["classroom_ids"] = "Satu atau lebih kelas tidak ditemukan pada sekolah ini."
+	}
+	return errs
 }
 
 type examPayloadResult struct {

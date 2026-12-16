@@ -24,6 +24,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	examRepo := repository.NewExamRepository(pool)
 	studentExamRepo := repository.NewStudentExamRepository(pool, examRepo, cacheStore)
 	backofficeRepo := repository.NewBackofficeRepository(pool, examRepo, cacheStore)
+	superAdminRepo := repository.NewSuperAdminRepository(pool)
 
 	subSvc := service.NewSubscriptionService(cfg, cacheStore, authRepo)
 	authSvc := service.NewAuthService(cfg, cacheStore, authRepo)
@@ -31,18 +32,18 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	storageSvc := service.NewStorageService(cfg)
 	questionImportSvc := service.NewQuestionImportService(questionRepo, masterRepo, storageSvc)
 
-	authHandler := handler.NewAuthHandler(authSvc, subSvc)
+	authHandler := handler.NewAuthHandler(cfg, authSvc, subSvc)
 	masterHandler := handler.NewMasterHandler(masterRepo, authRepo, subSvc, studentXlsx)
 	questionHandler := handler.NewQuestionHandler(questionRepo, storageSvc, questionImportSvc)
 	examHandler := handler.NewExamHandler(cfg, examRepo)
 	studentExamHandler := handler.NewStudentExamHandler(studentExamRepo)
 	backofficeHandler := handler.NewBackofficeHandler(cfg, backofficeRepo, examRepo, studentExamRepo, masterRepo, subSvc, storageSvc)
+	superAdminHandler := handler.NewSuperAdminHandler(cfg, superAdminRepo, authRepo, subSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
 	r.Use(middleware.CORS(cfg))
-	r.Use(middleware.SubscriptionGuard(subSvc))
 
 	// Static storage files (/storage/questions/*, /storage/settings/*)
 	storageAbs, _ := filepath.Abs(cfg.StoragePath)
@@ -63,9 +64,28 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 		// Authenticated routes
 		api.Group(func(protected chi.Router) {
 			protected.Use(middleware.Authenticate(authSvc))
+			protected.Use(middleware.SubscriptionGuard(subSvc))
 
 			protected.Get("/auth/me", authHandler.Me)
 			protected.Put("/profile", authHandler.UpdateProfile)
+
+			// Back-Office Superadmin endpoints
+			protected.Route("/superadmin", func(sa chi.Router) {
+				sa.Use(middleware.RequireRole("superadmin"))
+				sa.Get("/dashboard", superAdminHandler.Dashboard)
+
+				sa.Get("/schools", superAdminHandler.ListSchools)
+				sa.Get("/schools/all", superAdminHandler.ListAllSchools)
+				sa.Post("/schools", superAdminHandler.CreateSchool)
+				sa.Get("/schools/{id}", superAdminHandler.ShowSchool)
+				sa.Put("/schools/{id}", superAdminHandler.UpdateSchool)
+				sa.Delete("/schools/{id}", superAdminHandler.DeleteSchool)
+
+				sa.Get("/school-admins", superAdminHandler.ListSchoolAdmins)
+				sa.Post("/school-admins", superAdminHandler.CreateSchoolAdmin)
+				sa.Put("/school-admins/{id}", superAdminHandler.UpdateSchoolAdmin)
+				sa.Delete("/school-admins/{id}", superAdminHandler.DeleteSchoolAdmin)
+			})
 
 			// Editor inline image upload (Admin & Guru)
 			protected.With(middleware.RequireRole("admin", "guru")).

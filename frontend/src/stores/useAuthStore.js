@@ -7,16 +7,21 @@ export const useAuthStore = create((set, get) => ({
   publicSetting: { app_name: 'YUME CBT', app_logo: null },
   initialized: false,
 
-  setSession: (token, user) => {
+  setSession: (token, user, extra = {}) => {
     if (token) {
       localStorage.setItem('cbt_token', token);
     }
-    set({ user, initialized: true });
+    set((state) => ({
+      user,
+      license: extra.license !== undefined ? extra.license : state.license,
+      publicSetting: extra.school_setting || state.publicSetting,
+      initialized: true,
+    }));
   },
 
   clearSession: () => {
     localStorage.removeItem('cbt_token');
-    set({ user: null });
+    set({ user: null, license: null });
   },
 
   fetchPublicSettings: async () => {
@@ -34,20 +39,21 @@ export const useAuthStore = create((set, get) => ({
     await get().fetchPublicSettings();
     const token = localStorage.getItem('cbt_token');
     if (!token) {
-      set({ user: null, initialized: true });
+      set({ user: null, license: null, initialized: true });
       return;
     }
 
     try {
       const data = await authApi.me();
-      set({
+      set((state) => ({
         user: data.user,
         license: data.license,
+        publicSetting: data.school_setting || state.publicSetting,
         initialized: true,
-      });
+      }));
     } catch {
       localStorage.removeItem('cbt_token');
-      set({ user: null, initialized: true });
+      set({ user: null, license: null, initialized: true });
     }
   },
 
@@ -63,7 +69,8 @@ export const useAuthStore = create((set, get) => ({
       // Ignore network errors on logout
     } finally {
       localStorage.removeItem('cbt_token');
-      set({ user: null });
+      set({ user: null, license: null });
+      await get().fetchPublicSettings();
     }
   },
 }));

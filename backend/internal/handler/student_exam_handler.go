@@ -52,7 +52,7 @@ func (h *StudentExamHandler) Confirmation(w http.ResponseWriter, r *http.Request
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat status ujian.")
 		return
 	}
-	settings, err := h.repo.GetRuntimeSettings(r.Context())
+	settings, err := h.repo.GetRuntimeSettings(r.Context(), ex.SchoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat pengaturan.")
 		return

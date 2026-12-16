@@ -21,12 +21,14 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrSessionMismatch    = errors.New("session invalidated by another device")
 	ErrEmailTaken         = errors.New("email already taken")
+	ErrSchoolInactive     = errors.New("school is inactive")
 )
 
 type JWTClaims struct {
 	SubjectType string `json:"sub_type"` // "user" | "student"
 	UserID      int64  `json:"uid"`
-	Role        string `json:"role"` // "admin" | "guru" | "student"
+	SchoolID    *int64 `json:"school_id,omitempty"`
+	Role        string `json:"role"` // "superadmin" | "admin" | "guru" | "student"
 	SessionID   string `json:"sid,omitempty"`
 	jwt.RegisteredClaims
 }
@@ -59,6 +61,12 @@ func (s *AuthService) LoginStaff(ctx context.Context, email, password string) (s
 		return "", nil, ErrInvalidCredentials
 	}
 
+	if user.Role != "superadmin" {
+		if user.SchoolID == nil || user.School == nil || !user.School.IsActive {
+			return "", nil, ErrSchoolInactive
+		}
+	}
+
 	var lessonIDs []int64
 	if user.Role == "guru" {
 		lessonIDs, err = s.repo.GetTeacherLessonIDs(ctx, user.ID)
@@ -67,7 +75,7 @@ func (s *AuthService) LoginStaff(ctx context.Context, email, password string) (s
 		}
 	}
 
-	token, err := s.signToken("user", user.ID, user.Role, "")
+	token, err := s.signToken("user", user.ID, user.SchoolID, user.Role, "")
 	if err != nil {
 		return "", nil, err
 	}
@@ -75,10 +83,12 @@ func (s *AuthService) LoginStaff(ctx context.Context, email, password string) (s
 	subject := &domain.AuthSubject{
 		Type:      "user",
 		ID:        user.ID,
+		SchoolID:  user.SchoolID,
 		Name:      user.Name,
 		Role:      user.Role,
 		Email:     user.Email,
 		LessonIDs: lessonIDs,
+		School:    user.School,
 	}
 	return token, subject, nil
 }
@@ -93,6 +103,10 @@ func (s *AuthService) LoginStudent(ctx context.Context, nisn, password string) (
 		return "", nil, ErrInvalidCredentials
 	}
 
+	if student.School == nil || !student.School.IsActive {
+		return "", nil, ErrSchoolInactive
+	}
+
 	sid, err := generateSessionID()
 	if err != nil {
 		return "", nil, err
@@ -103,7 +117,8 @@ func (s *AuthService) LoginStudent(ctx context.Context, nisn, password string) (
 	}
 	s.cache.Set(studentSessionCacheKey(student.ID), sid, 2*time.Minute)
 
-	token, err := s.signToken("student", student.ID, "student", sid)
+	schoolID := student.SchoolID
+	token, err := s.signToken("student", student.ID, &schoolID, "student", sid)
 	if err != nil {
 		return "", nil, err
 	}
@@ -111,10 +126,12 @@ func (s *AuthService) LoginStudent(ctx context.Context, nisn, password string) (
 	subject := &domain.AuthSubject{
 		Type:      "student",
 		ID:        student.ID,
+		SchoolID:  &schoolID,
 		Name:      student.Name,
 		Role:      "student",
 		NISN:      student.NISN,
 		SessionID: sid,
+		School:    student.School,
 	}
 	return token, subject, nil
 }
@@ -148,19 +165,30 @@ func (s *AuthService) VerifyToken(ctx context.Context, tokenStr string) (*domain
 		if err != nil {
 			return nil, ErrInvalidCredentials
 		}
+		if student.School == nil || !student.School.IsActive {
+			return nil, ErrSchoolInactive
+		}
+		schoolID := student.SchoolID
 		return &domain.AuthSubject{
 			Type:      "student",
 			ID:        student.ID,
+			SchoolID:  &schoolID,
 			Name:      student.Name,
 			Role:      "student",
 			NISN:      student.NISN,
 			SessionID: claims.SessionID,
+			School:    student.School,
 		}, nil
 	}
 
 	user, err := s.repo.FindUserByID(ctx, claims.UserID)
 	if err != nil {
 		return nil, ErrInvalidCredentials
+	}
+	if user.Role != "superadmin" {
+		if user.SchoolID == nil || user.School == nil || !user.School.IsActive {
+			return nil, ErrSchoolInactive
+		}
 	}
 
 	var lessonIDs []int64
@@ -174,10 +202,12 @@ func (s *AuthService) VerifyToken(ctx context.Context, tokenStr string) (*domain
 	return &domain.AuthSubject{
 		Type:      "user",
 		ID:        user.ID,
+		SchoolID:  user.SchoolID,
 		Name:      user.Name,
 		Role:      user.Role,
 		Email:     user.Email,
 		LessonIDs: lessonIDs,
+		School:    user.School,
 	}, nil
 }
 
@@ -231,11 +261,16 @@ func (s *AuthService) GetPublicSetting(ctx context.Context) (*domain.PublicSetti
 	return s.repo.GetPublicSetting(ctx)
 }
 
-func (s *AuthService) signToken(subjectType string, uid int64, role, sessionID string) (string, error) {
+func (s *AuthService) GetSchoolPublicSetting(ctx context.Context, schoolID int64) (*domain.PublicSetting, error) {
+	return s.repo.GetSchoolPublicSetting(ctx, schoolID)
+}
+
+func (s *AuthService) signToken(subjectType string, uid int64, schoolID *int64, role, sessionID string) (string, error) {
 	now := time.Now()
 	claims := JWTClaims{
 		SubjectType: subjectType,
 		UserID:      uid,
+		SchoolID:    schoolID,
 		Role:        role,
 		SessionID:   sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{

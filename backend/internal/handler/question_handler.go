@@ -85,6 +85,10 @@ func (h *QuestionHandler) UploadEditorImage(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *QuestionHandler) List(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	q, page, perPage := parsePagination(r, 20)
 	var lessonID *int64
 	if raw := strings.TrimSpace(r.URL.Query().Get("lesson_id")); raw != "" {
@@ -94,6 +98,7 @@ func (h *QuestionHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items, total, err := h.repo.List(r.Context(), repository.QuestionFilter{
+		SchoolID:        schoolID,
 		Q:               q,
 		LessonID:        lessonID,
 		ClassroomFilter: strings.TrimSpace(r.URL.Query().Get("classroom_id")),
@@ -111,12 +116,16 @@ func (h *QuestionHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) Show(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID soal tidak valid.")
 		return
 	}
-	item, err := h.repo.FindByID(r.Context(), id)
+	item, err := h.repo.FindByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Soal tidak ditemukan.")
@@ -133,6 +142,10 @@ func (h *QuestionHandler) Show(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) Create(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseMultipartForm(20 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "Format request multipart tidak valid.")
 		return
@@ -147,10 +160,15 @@ func (h *QuestionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		response.ValidationError(w, "Validasi soal gagal.", fieldErrs)
 		return
 	}
+	if errMap := h.validateSchoolRelations(r, schoolID, q.LessonID, q.ClassroomID); len(errMap) > 0 {
+		response.ValidationError(w, "Validasi soal gagal.", errMap)
+		return
+	}
 	if scope := teacherLessonScope(r); scope != nil && (q.LessonID == nil || !containsInt64(scope, *q.LessonID)) {
 		response.Error(w, http.StatusForbidden, "Anda tidak berhak menambahkan soal pada mata pelajaran ini.")
 		return
 	}
+	q.SchoolID = schoolID
 
 	created, err := h.repo.Create(r.Context(), q)
 	if err != nil {
@@ -161,12 +179,16 @@ func (h *QuestionHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) Update(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID soal tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindByID(r.Context(), id)
+	existing, err := h.repo.FindByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Soal tidak ditemukan.")
@@ -194,11 +216,16 @@ func (h *QuestionHandler) Update(w http.ResponseWriter, r *http.Request) {
 		response.ValidationError(w, "Validasi soal gagal.", fieldErrs)
 		return
 	}
+	if errMap := h.validateSchoolRelations(r, schoolID, q.LessonID, q.ClassroomID); len(errMap) > 0 {
+		response.ValidationError(w, "Validasi soal gagal.", errMap)
+		return
+	}
 	if scope := teacherLessonScope(r); scope != nil && (q.LessonID == nil || !containsInt64(scope, *q.LessonID)) {
 		response.Error(w, http.StatusForbidden, "Anda tidak berhak memindahkan soal ke mata pelajaran ini.")
 		return
 	}
 	q.ID = id
+	q.SchoolID = schoolID
 
 	updated, err := h.repo.Update(r.Context(), q)
 	if err != nil {
@@ -209,12 +236,16 @@ func (h *QuestionHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID soal tidak valid.")
 		return
 	}
-	existing, err := h.repo.FindByID(r.Context(), id)
+	existing, err := h.repo.FindByID(r.Context(), schoolID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Soal tidak ditemukan.")
@@ -229,7 +260,7 @@ func (h *QuestionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.repo.DeleteByIDs(r.Context(), []int64{id}, scope); err != nil {
+	if err := h.repo.DeleteByIDs(r.Context(), schoolID, []int64{id}, scope); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menghapus soal.")
 		return
 	}
@@ -238,6 +269,10 @@ func (h *QuestionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) BulkDelete(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		IDs []int64 `json:"ids"`
 	}
@@ -247,7 +282,7 @@ func (h *QuestionHandler) BulkDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scope := teacherLessonScope(r)
-	items, err := h.repo.FindByIDs(r.Context(), req.IDs, scope)
+	items, err := h.repo.FindByIDs(r.Context(), schoolID, req.IDs, scope)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat soal.")
 		return
@@ -257,7 +292,7 @@ func (h *QuestionHandler) BulkDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.repo.DeleteByIDs(r.Context(), req.IDs, scope); err != nil {
+	if err := h.repo.DeleteByIDs(r.Context(), schoolID, req.IDs, scope); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menghapus soal.")
 		return
 	}
@@ -268,7 +303,11 @@ func (h *QuestionHandler) BulkDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *QuestionHandler) ExportExcelFormat(w http.ResponseWriter, r *http.Request) {
-	data, err := h.importSvc.GenerateExcelFormat(r.Context())
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	data, err := h.importSvc.GenerateExcelFormat(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal membuat template Excel soal.")
 		return
@@ -279,6 +318,10 @@ func (h *QuestionHandler) ExportExcelFormat(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *QuestionHandler) ImportExcel(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "Gagal membaca form upload.")
 		return
@@ -295,7 +338,7 @@ func (h *QuestionHandler) ImportExcel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.importSvc.ImportExcel(r.Context(), file, teacherLessonScope(r))
+	result, err := h.importSvc.ImportExcel(r.Context(), schoolID, file, teacherLessonScope(r))
 	if err != nil {
 		response.Error(w, http.StatusBadRequest, err.Error())
 		return
@@ -314,6 +357,10 @@ func (h *QuestionHandler) ExportWordFormat(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *QuestionHandler) ImportWord(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseMultipartForm(15 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "Gagal membaca form upload.")
 		return
@@ -336,12 +383,29 @@ func (h *QuestionHandler) ImportWord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.importSvc.ImportWord(r.Context(), raw, teacherLessonScope(r))
+	result, err := h.importSvc.ImportWord(r.Context(), schoolID, raw, teacherLessonScope(r))
 	if err != nil {
 		response.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	response.OK(w, fmt.Sprintf("%d soal berhasil diimport dari Word.", result.Imported), result)
+}
+
+func (h *QuestionHandler) validateSchoolRelations(r *http.Request, schoolID int64, lessonID, classroomID *int64) map[string]string {
+	errs := map[string]string{}
+	if lessonID != nil && *lessonID > 0 {
+		ok, err := h.repo.LessonBelongsToSchool(r.Context(), schoolID, *lessonID)
+		if err != nil || !ok {
+			errs["lesson_id"] = "Mata pelajaran tidak ditemukan pada sekolah ini."
+		}
+	}
+	if classroomID != nil && *classroomID > 0 {
+		ok, err := h.repo.ClassroomBelongsToSchool(r.Context(), schoolID, *classroomID)
+		if err != nil || !ok {
+			errs["classroom_id"] = "Kelas tidak ditemukan pada sekolah ini."
+		}
+	}
+	return errs
 }
 
 func (h *QuestionHandler) bindQuestionForm(r *http.Request, existing *domain.Question) (*domain.Question, map[string]string, error) {

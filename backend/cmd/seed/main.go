@@ -53,27 +53,32 @@ func main() {
 		log.Fatalf("seed default: %v", err)
 	}
 
-	lessonIDs, lCreated, err := seedLessons(ctx, pool)
+	var schoolID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM schools ORDER BY id ASC LIMIT 1`).Scan(&schoolID); err != nil {
+		log.Fatalf("find default school: %v", err)
+	}
+
+	lessonIDs, lCreated, err := seedLessons(ctx, pool, schoolID)
 	if err != nil {
 		log.Fatalf("seed lessons: %v", err)
 	}
 
-	classroomIDs, cCreated, err := seedClassrooms(ctx, pool)
+	classroomIDs, cCreated, err := seedClassrooms(ctx, pool, schoolID)
 	if err != nil {
 		log.Fatalf("seed classrooms: %v", err)
 	}
 
-	tCreated, err := seedTeachers(ctx, pool, lessonIDs)
+	tCreated, err := seedTeachers(ctx, pool, schoolID, lessonIDs)
 	if err != nil {
 		log.Fatalf("seed teachers: %v", err)
 	}
 
-	sCreated, err := seedStudents(ctx, pool, classroomIDs)
+	sCreated, err := seedStudents(ctx, pool, schoolID, classroomIDs)
 	if err != nil {
 		log.Fatalf("seed students: %v", err)
 	}
 
-	qCreated, err := seedQuestions(ctx, pool, lessonIDs, classroomIDs)
+	qCreated, err := seedQuestions(ctx, pool, schoolID, lessonIDs, classroomIDs)
 	if err != nil {
 		log.Fatalf("seed questions: %v", err)
 	}
@@ -82,7 +87,7 @@ func main() {
 		lCreated, cCreated, tCreated, sCreated, qCreated)
 }
 
-func seedLessons(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, int, error) {
+func seedLessons(ctx context.Context, pool *pgxpool.Pool, schoolID int64) (map[string]int64, int, error) {
 	titles := []string{
 		"Matematika",
 		"Bahasa Indonesia",
@@ -95,9 +100,9 @@ func seedLessons(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, int
 	created := 0
 	for _, title := range titles {
 		var id int64
-		err := pool.QueryRow(ctx, `SELECT id FROM lessons WHERE LOWER(title) = LOWER($1) LIMIT 1`, title).Scan(&id)
+		err := pool.QueryRow(ctx, `SELECT id FROM lessons WHERE school_id = $1 AND LOWER(title) = LOWER($2) LIMIT 1`, schoolID, title).Scan(&id)
 		if err != nil {
-			if err := pool.QueryRow(ctx, `INSERT INTO lessons (title) VALUES ($1) RETURNING id`, title).Scan(&id); err != nil {
+			if err := pool.QueryRow(ctx, `INSERT INTO lessons (school_id, title) VALUES ($1, $2) RETURNING id`, schoolID, title).Scan(&id); err != nil {
 				return nil, created, err
 			}
 			created++
@@ -107,7 +112,7 @@ func seedLessons(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, int
 	return ids, created, nil
 }
 
-func seedClassrooms(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, int, error) {
+func seedClassrooms(ctx context.Context, pool *pgxpool.Pool, schoolID int64) (map[string]int64, int, error) {
 	titles := []string{
 		"X IPA 1",
 		"X IPA 2",
@@ -121,9 +126,9 @@ func seedClassrooms(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, 
 	created := 0
 	for _, title := range titles {
 		var id int64
-		err := pool.QueryRow(ctx, `SELECT id FROM classrooms WHERE LOWER(title) = LOWER($1) LIMIT 1`, title).Scan(&id)
+		err := pool.QueryRow(ctx, `SELECT id FROM classrooms WHERE school_id = $1 AND LOWER(title) = LOWER($2) LIMIT 1`, schoolID, title).Scan(&id)
 		if err != nil {
-			if err := pool.QueryRow(ctx, `INSERT INTO classrooms (title) VALUES ($1) RETURNING id`, title).Scan(&id); err != nil {
+			if err := pool.QueryRow(ctx, `INSERT INTO classrooms (school_id, title) VALUES ($1, $2) RETURNING id`, schoolID, title).Scan(&id); err != nil {
 				return nil, created, err
 			}
 			created++
@@ -133,7 +138,7 @@ func seedClassrooms(ctx context.Context, pool *pgxpool.Pool) (map[string]int64, 
 	return ids, created, nil
 }
 
-func seedTeachers(ctx context.Context, pool *pgxpool.Pool, lessonIDs map[string]int64) (int, error) {
+func seedTeachers(ctx context.Context, pool *pgxpool.Pool, schoolID int64, lessonIDs map[string]int64) (int, error) {
 	teachers := []teacherSeed{
 		{Name: "Budi Santoso, S.Pd", Email: "budi@guru.sch.id", Lessons: []string{"Matematika", "Ilmu Pengetahuan Alam"}},
 		{Name: "Siti Rahmawati, M.Pd", Email: "siti@guru.sch.id", Lessons: []string{"Bahasa Indonesia", "Bahasa Inggris"}},
@@ -152,10 +157,10 @@ func seedTeachers(ctx context.Context, pool *pgxpool.Pool, lessonIDs map[string]
 		err := pool.QueryRow(ctx, `SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, t.Email).Scan(&userID)
 		if err != nil {
 			if err := pool.QueryRow(ctx, `
-				INSERT INTO users (name, email, role, password)
-				VALUES ($1, $2, 'guru', $3)
+				INSERT INTO users (school_id, name, email, role, password)
+				VALUES ($1, $2, $3, 'guru', $4)
 				RETURNING id
-			`, t.Name, t.Email, string(hash)).Scan(&userID); err != nil {
+			`, schoolID, t.Name, t.Email, string(hash)).Scan(&userID); err != nil {
 				return created, err
 			}
 			created++
@@ -178,7 +183,7 @@ func seedTeachers(ctx context.Context, pool *pgxpool.Pool, lessonIDs map[string]
 	return created, nil
 }
 
-func seedStudents(ctx context.Context, pool *pgxpool.Pool, classroomIDs map[string]int64) (int, error) {
+func seedStudents(ctx context.Context, pool *pgxpool.Pool, schoolID int64, classroomIDs map[string]int64) (int, error) {
 	students := []studentSeed{
 		{NISN: "20260001", Name: "Ahmad Fauzan", Gender: "L", Classroom: "X IPA 1"},
 		{NISN: "20260002", Name: "Nadia Putri Pratama", Gender: "P", Classroom: "X IPA 1"},
@@ -211,9 +216,9 @@ func seedStudents(ctx context.Context, pool *pgxpool.Pool, classroomIDs map[stri
 		}
 		cid := classroomIDs[st.Classroom]
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO students (classroom_id, nisn, name, password, gender)
-			VALUES ($1, $2, $3, 'password123', $4)
-		`, cid, st.NISN, st.Name, st.Gender); err != nil {
+			INSERT INTO students (school_id, classroom_id, nisn, name, password, gender)
+			VALUES ($1, $2, $3, $4, 'password123', $5)
+		`, schoolID, cid, st.NISN, st.Name, st.Gender); err != nil {
 			return created, err
 		}
 		created++
@@ -221,7 +226,7 @@ func seedStudents(ctx context.Context, pool *pgxpool.Pool, classroomIDs map[stri
 	return created, nil
 }
 
-func seedQuestions(ctx context.Context, pool *pgxpool.Pool, lessonIDs, classroomIDs map[string]int64) (int, error) {
+func seedQuestions(ctx context.Context, pool *pgxpool.Pool, schoolID int64, lessonIDs, classroomIDs map[string]int64) (int, error) {
 	questions := []questionSeed{
 		// Matematika (4)
 		{
@@ -389,12 +394,12 @@ func seedQuestions(ctx context.Context, pool *pgxpool.Pool, lessonIDs, classroom
 
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO questions (
-				lesson_id, classroom_id, type, difficulty, kompetensi, question,
+				school_id, lesson_id, classroom_id, type, difficulty, kompetensi, question,
 				option_1, option_2, option_3, option_4, option_5, answer
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
 		`,
-			lid, cid, q.Type, q.Difficulty, q.Kompetensi, q.Question,
+			schoolID, lid, cid, q.Type, q.Difficulty, q.Kompetensi, q.Question,
 			opt(q.Options[0]), opt(q.Options[1]), opt(q.Options[2]), opt(q.Options[3]), opt(q.Options[4]),
 			string(ansBytes),
 		); err != nil {

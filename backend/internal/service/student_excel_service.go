@@ -37,7 +37,7 @@ const (
 	studentGuideSheetName = "Panduan dan Kelas"
 )
 
-func (s *StudentExcelService) GenerateFormat(ctx context.Context) ([]byte, error) {
+func (s *StudentExcelService) GenerateFormat(ctx context.Context, schoolID int64) ([]byte, error) {
 	f := excelize.NewFile()
 	defer func() { _ = f.Close() }()
 
@@ -46,8 +46,8 @@ func (s *StudentExcelService) GenerateFormat(ctx context.Context) ([]byte, error
 		return nil, err
 	}
 
-	classroomTitle := s.masterRepo.GetFirstClassroomTitle(ctx)
-	classrooms, err := s.masterRepo.ListAllClassrooms(ctx)
+	classroomTitle := s.masterRepo.GetFirstClassroomTitle(ctx, schoolID)
+	classrooms, err := s.masterRepo.ListAllClassrooms(ctx, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +345,7 @@ func buildStudentGuideSheet(f *excelize.File, sheet string, classrooms []domain.
 	return fmt.Sprintf("'%s'!$B$13:$B$%d", sheet, 12+len(classrooms)), nil
 }
 
-func (s *StudentExcelService) Import(ctx context.Context, r io.Reader) (*StudentImportResult, error) {
+func (s *StudentExcelService) Import(ctx context.Context, schoolID int64, r io.Reader) (*StudentImportResult, error) {
 	f, err := excelize.OpenReader(r)
 	if err != nil {
 		return nil, fmt.Errorf("file Excel tidak dapat dibaca: %w", err)
@@ -385,10 +385,10 @@ func (s *StudentExcelService) Import(ctx context.Context, r io.Reader) (*Student
 		}
 	}
 
-	remainingQuota := s.subSvc.GetRemainingStudentQuota(ctx)
+	remainingQuota := s.subSvc.GetRemainingStudentQuotaForSchool(ctx, schoolID)
 
 	// Preload classrooms for O(1) lookup by lowercase title
-	allClassrooms, err := s.masterRepo.ListAllClassrooms(ctx)
+	allClassrooms, err := s.masterRepo.ListAllClassrooms(ctx, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +452,7 @@ func (s *StudentExcelService) Import(ctx context.Context, r io.Reader) (*Student
 			continue
 		}
 
-		if _, err := s.masterRepo.CreateStudent(ctx, classroomID, nisn, name, password, gender); err != nil {
+		if _, err := s.masterRepo.CreateStudent(ctx, schoolID, classroomID, nisn, name, password, gender); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("Baris %d: gagal menyimpan data (%v)", rowNum, err))
 			continue
 		}
@@ -460,7 +460,7 @@ func (s *StudentExcelService) Import(ctx context.Context, r io.Reader) (*Student
 		res.RowsImported++
 	}
 
-	s.subSvc.ClearStudentCountCache()
+	s.subSvc.ClearStudentCountCacheForSchool(schoolID)
 	return res, nil
 }
 

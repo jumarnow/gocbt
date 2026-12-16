@@ -70,7 +70,7 @@ func setupTestServer(t *testing.T, mutators ...func(*config.Config)) (*httptest.
 	// Clean tables for deterministic test run
 	_, err = pool.Exec(ctx, `
 		TRUNCATE TABLE grades, answers, exam_groups, exam_sessions, exam_questions, exams, questions,
-		               classroom_exam, students, classrooms, lesson_user, lessons, users, settings
+		               classroom_exam, students, classrooms, lesson_user, lessons, users, settings, schools
 		RESTART IDENTITY CASCADE
 	`)
 	require.NoError(t, err)
@@ -336,9 +336,10 @@ func TestMilestone1EndToEnd(t *testing.T) {
 }
 
 func TestSubscriptionExpiredGuard(t *testing.T) {
-	srv, _ := setupTestServer(t, func(c *config.Config) {
-		c.ExpiredAtRaw = "2020-01-01"
-	})
+	srv, pool := setupTestServer(t)
+
+	_, err := pool.Exec(context.Background(), `UPDATE schools SET expired_at = '2020-01-01T00:00:00Z' WHERE id = 1`)
+	require.NoError(t, err)
 
 	code, res := doReq(t, http.MethodPost, srv.URL+"/api/auth/login", "", map[string]string{
 		"email":    "admin@admin.com",
@@ -349,6 +350,10 @@ func TestSubscriptionExpiredGuard(t *testing.T) {
 		Token string `json:"token"`
 	}
 	require.NoError(t, json.Unmarshal(res.Data, &loginData))
+
+	// Read-only GET should still be allowed
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/admin/lessons", loginData.Token, nil)
+	require.Equal(t, http.StatusOK, code)
 
 	// Mutating request should be blocked with 403 SUBSCRIPTION_EXPIRED
 	code, res = doReq(t, http.MethodPost, srv.URL+"/api/admin/lessons", loginData.Token, map[string]string{"title": "Biologi"})

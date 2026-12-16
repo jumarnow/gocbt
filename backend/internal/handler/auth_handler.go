@@ -4,20 +4,24 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"cbt-backend/internal/config"
+	"cbt-backend/internal/domain"
 	"cbt-backend/internal/middleware"
 	"cbt-backend/internal/response"
 	"cbt-backend/internal/service"
 )
 
 type AuthHandler struct {
+	cfg     *config.Config
 	authSvc *service.AuthService
 	subSvc  *service.SubscriptionService
 }
 
-func NewAuthHandler(authSvc *service.AuthService, subSvc *service.SubscriptionService) *AuthHandler {
-	return &AuthHandler{authSvc: authSvc, subSvc: subSvc}
+func NewAuthHandler(cfg *config.Config, authSvc *service.AuthService, subSvc *service.SubscriptionService) *AuthHandler {
+	return &AuthHandler{cfg: cfg, authSvc: authSvc, subSvc: subSvc}
 }
 
 func (h *AuthHandler) Health(w http.ResponseWriter, r *http.Request) {
@@ -25,17 +29,37 @@ func (h *AuthHandler) Health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) PublicSettings(w http.ResponseWriter, r *http.Request) {
-	setting, err := h.authSvc.GetPublicSetting(r.Context())
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "Gagal mengambil pengaturan publik.")
-		return
+	if raw := strings.TrimSpace(r.URL.Query().Get("school_id")); raw != "" {
+		if sid, err := strconv.ParseInt(raw, 10, 64); err == nil && sid > 0 {
+			setting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), sid)
+			if err == nil {
+				response.OK(w, "", setting)
+				return
+			}
+		}
 	}
-	response.OK(w, "", setting)
+
+	if token := middleware.ExtractToken(r); token != "" {
+		if subject, err := h.authSvc.VerifyToken(r.Context(), token); err == nil && subject.SchoolID != nil {
+			setting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), *subject.SchoolID)
+			if err == nil {
+				response.OK(w, "", setting)
+				return
+			}
+		}
+	}
+
+	response.OK(w, "", &domain.PublicSetting{AppName: h.cfg.AppName})
 }
 
 func (h *AuthHandler) License(w http.ResponseWriter, r *http.Request) {
-	info := h.subSvc.GetLicenseInfo(r.Context())
-	response.OK(w, "", info)
+	if token := middleware.ExtractToken(r); token != "" {
+		if subject, err := h.authSvc.VerifyToken(r.Context(), token); err == nil && subject.SchoolID != nil {
+			response.OK(w, "", h.subSvc.GetSchoolLicenseInfo(r.Context(), *subject.SchoolID))
+			return
+		}
+	}
+	response.OK(w, "", h.subSvc.GetDefaultLicenseInfo())
 }
 
 func (h *AuthHandler) StaffLogin(w http.ResponseWriter, r *http.Request) {
@@ -62,15 +86,27 @@ func (h *AuthHandler) StaffLogin(w http.ResponseWriter, r *http.Request) {
 
 	token, subject, err := h.authSvc.LoginStaff(r.Context(), req.Email, req.Password)
 	if err != nil {
+		if errors.Is(err, service.ErrSchoolInactive) {
+			response.Error(w, http.StatusForbidden, "Sekolah Anda sedang dinonaktifkan oleh administrator.", "SCHOOL_INACTIVE")
+			return
+		}
 		response.Error(w, http.StatusUnauthorized, "Email atau Password salah.")
 		return
 	}
 
-	setAuthCookie(w, token)
-	response.OK(w, "Login berhasil.", map[string]any{
+	payload := map[string]any{
 		"token": token,
 		"user":  subject,
-	})
+	}
+	if subject.SchoolID != nil {
+		if schoolSetting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), *subject.SchoolID); err == nil {
+			payload["school_setting"] = schoolSetting
+		}
+		payload["license"] = h.subSvc.GetSchoolLicenseInfo(r.Context(), *subject.SchoolID)
+	}
+
+	setAuthCookie(w, token)
+	response.OK(w, "Login berhasil.", payload)
 }
 
 func (h *AuthHandler) StudentLogin(w http.ResponseWriter, r *http.Request) {
@@ -97,15 +133,26 @@ func (h *AuthHandler) StudentLogin(w http.ResponseWriter, r *http.Request) {
 
 	token, subject, err := h.authSvc.LoginStudent(r.Context(), req.NISN, req.Password)
 	if err != nil {
+		if errors.Is(err, service.ErrSchoolInactive) {
+			response.Error(w, http.StatusForbidden, "Sekolah Anda sedang dinonaktifkan oleh administrator.", "SCHOOL_INACTIVE")
+			return
+		}
 		response.Error(w, http.StatusUnauthorized, "NISN atau Password salah.")
 		return
 	}
 
-	setAuthCookie(w, token)
-	response.OK(w, "Login siswa berhasil.", map[string]any{
+	payload := map[string]any{
 		"token": token,
 		"user":  subject,
-	})
+	}
+	if subject.SchoolID != nil {
+		if schoolSetting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), *subject.SchoolID); err == nil {
+			payload["school_setting"] = schoolSetting
+		}
+	}
+
+	setAuthCookie(w, token)
+	response.OK(w, "Login siswa berhasil.", payload)
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -124,16 +171,24 @@ func (h *AuthHandler) StudentLogout(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	subject := middleware.SubjectFromContext(r.Context())
-	response.OK(w, "", map[string]any{
-		"user":    subject,
-		"license": h.subSvc.GetLicenseInfo(r.Context()),
-	})
+	payload := map[string]any{
+		"user": subject,
+	}
+	if subject != nil && subject.SchoolID != nil {
+		payload["license"] = h.subSvc.GetSchoolLicenseInfo(r.Context(), *subject.SchoolID)
+		if schoolSetting, err := h.authSvc.GetSchoolPublicSetting(r.Context(), *subject.SchoolID); err == nil {
+			payload["school_setting"] = schoolSetting
+		}
+	} else {
+		payload["license"] = nil
+	}
+	response.OK(w, "", payload)
 }
 
 func (h *AuthHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	subject := middleware.SubjectFromContext(r.Context())
 	if subject == nil || subject.Type != "user" {
-		response.Error(w, http.StatusForbidden, "Profil hanya tersedia untuk akun Admin/Guru.")
+		response.Error(w, http.StatusForbidden, "Profil hanya tersedia untuk akun Staff/Admin.")
 		return
 	}
 

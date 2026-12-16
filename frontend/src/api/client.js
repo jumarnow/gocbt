@@ -33,12 +33,15 @@ api.interceptors.response.use(
 
     if (status === 401 && !window.location.pathname.match(/^\/($|login$)/)) {
       localStorage.removeItem('cbt_token');
-      window.location.href = window.location.pathname.startsWith('/admin') || window.location.pathname.startsWith('/guru')
-        ? '/login'
-        : '/';
+      window.location.href =
+        window.location.pathname.startsWith('/superadmin') ||
+        window.location.pathname.startsWith('/admin') ||
+        window.location.pathname.startsWith('/guru')
+          ? '/login'
+          : '/';
     }
 
-    if (status === 403 && code === 'SUBSCRIPTION_EXPIRED') {
+    if (status === 403 && (code === 'SUBSCRIPTION_EXPIRED' || code === 'SCHOOL_INACTIVE')) {
       window.dispatchEvent(new CustomEvent('cbt:subscription-expired', { detail: message }));
     }
 

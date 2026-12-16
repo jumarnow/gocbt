@@ -44,7 +44,7 @@ const (
 	questionGuideSheetName = "Panduan dan Referensi"
 )
 
-func (s *QuestionImportService) GenerateExcelFormat(ctx context.Context) ([]byte, error) {
+func (s *QuestionImportService) GenerateExcelFormat(ctx context.Context, schoolID int64) ([]byte, error) {
 	f := excelize.NewFile()
 	defer func() { _ = f.Close() }()
 
@@ -53,11 +53,11 @@ func (s *QuestionImportService) GenerateExcelFormat(ctx context.Context) ([]byte
 		return nil, err
 	}
 
-	lessons, err := s.masterRepo.ListAllLessons(ctx)
+	lessons, err := s.masterRepo.ListAllLessons(ctx, schoolID)
 	if err != nil {
 		return nil, err
 	}
-	classrooms, err := s.masterRepo.ListAllClassrooms(ctx)
+	classrooms, err := s.masterRepo.ListAllClassrooms(ctx, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +441,7 @@ func buildQuestionGuideSheet(f *excelize.File, sheet string, lessons []domain.Le
 	return lessonRef, classroomRef, nil
 }
 
-func (s *QuestionImportService) ImportExcel(ctx context.Context, r io.Reader, allowedLessonIDs []int64) (*QuestionImportResult, error) {
+func (s *QuestionImportService) ImportExcel(ctx context.Context, schoolID int64, r io.Reader, allowedLessonIDs []int64) (*QuestionImportResult, error) {
 	f, err := excelize.OpenReader(r)
 	if err != nil {
 		return nil, fmt.Errorf("file Excel tidak dapat dibaca: %w", err)
@@ -477,7 +477,7 @@ func (s *QuestionImportService) ImportExcel(ctx context.Context, r io.Reader, al
 		return res, nil
 	}
 
-	lessonLookup, classroomLookup, allowedSet, err := s.buildLookups(ctx, allowedLessonIDs)
+	lessonLookup, classroomLookup, allowedSet, err := s.buildLookups(ctx, schoolID, allowedLessonIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +532,7 @@ func (s *QuestionImportService) ImportExcel(ctx context.Context, r io.Reader, al
 		}
 
 		q := &domain.Question{
+			SchoolID:    schoolID,
 			LessonID:    &lessonID,
 			ClassroomID: classroomID,
 			Type:        qType,
@@ -556,7 +557,7 @@ func (s *QuestionImportService) ImportExcel(ctx context.Context, r io.Reader, al
 	return res, nil
 }
 
-func (s *QuestionImportService) ImportWord(ctx context.Context, docxBytes []byte, allowedLessonIDs []int64) (*QuestionImportResult, error) {
+func (s *QuestionImportService) ImportWord(ctx context.Context, schoolID int64, docxBytes []byte, allowedLessonIDs []int64) (*QuestionImportResult, error) {
 	zr, err := zip.NewReader(bytes.NewReader(docxBytes), int64(len(docxBytes)))
 	if err != nil {
 		return nil, fmt.Errorf("file Word (.docx) tidak valid: %w", err)
@@ -604,7 +605,7 @@ func (s *QuestionImportService) ImportWord(ctx context.Context, docxBytes []byte
 		return &QuestionImportResult{Errors: []string{"Isi dokumen Word kosong."}}, nil
 	}
 
-	lessonLookup, classroomLookup, allowedSet, err := s.buildLookups(ctx, allowedLessonIDs)
+	lessonLookup, classroomLookup, allowedSet, err := s.buildLookups(ctx, schoolID, allowedLessonIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -709,6 +710,7 @@ func (s *QuestionImportService) ImportWord(ctx context.Context, docxBytes []byte
 
 			qHTML := "<p>" + strings.ReplaceAll(html.EscapeString(rowData["question"]), "\n", "<br>") + "</p>"
 			q := &domain.Question{
+				SchoolID:     schoolID,
 				LessonID:     &lessonID,
 				ClassroomID:  classroomID,
 				Type:         qType,
@@ -808,8 +810,8 @@ func findFirstImageRelID(node *xmlNode) string {
 	return ""
 }
 
-func (s *QuestionImportService) buildLookups(ctx context.Context, allowedLessonIDs []int64) (map[string]int64, map[string]int64, map[int64]bool, error) {
-	lessons, err := s.masterRepo.ListAllLessons(ctx)
+func (s *QuestionImportService) buildLookups(ctx context.Context, schoolID int64, allowedLessonIDs []int64) (map[string]int64, map[string]int64, map[int64]bool, error) {
+	lessons, err := s.masterRepo.ListAllLessons(ctx, schoolID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -819,7 +821,7 @@ func (s *QuestionImportService) buildLookups(ctx context.Context, allowedLessonI
 		lessonMap[strconv.FormatInt(l.ID, 10)] = l.ID
 	}
 
-	classrooms, err := s.masterRepo.ListAllClassrooms(ctx)
+	classrooms, err := s.masterRepo.ListAllClassrooms(ctx, schoolID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

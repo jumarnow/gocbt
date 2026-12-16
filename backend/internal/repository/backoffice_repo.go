@@ -32,14 +32,14 @@ func NewBackofficeRepository(pool *pgxpool.Pool, examRepo *ExamRepository, cache
 
 // --- DASHBOARD ---
 
-func (r *BackofficeRepository) GetAdminDashboard(ctx context.Context) (map[string]any, error) {
+func (r *BackofficeRepository) GetAdminDashboard(ctx context.Context, schoolID int64) (map[string]any, error) {
 	var students, exams, sessions, classrooms, questions, activeSessions int64
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM students`).Scan(&students)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exams`).Scan(&exams)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exam_sessions`).Scan(&sessions)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM classrooms`).Scan(&classrooms)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM questions`).Scan(&questions)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exam_sessions WHERE start_time <= NOW() AND end_time >= NOW()`).Scan(&activeSessions)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM students WHERE school_id = $1`, schoolID).Scan(&students)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exams WHERE school_id = $1`, schoolID).Scan(&exams)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exam_sessions WHERE school_id = $1`, schoolID).Scan(&sessions)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM classrooms WHERE school_id = $1`, schoolID).Scan(&classrooms)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM questions WHERE school_id = $1`, schoolID).Scan(&questions)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exam_sessions WHERE school_id = $1 AND start_time <= NOW() AND end_time >= NOW()`, schoolID).Scan(&activeSessions)
 
 	// Top 10 exams by participation
 	type examStat struct {
@@ -51,10 +51,11 @@ func (r *BackofficeRepository) GetAdminDashboard(ctx context.Context) (map[strin
 		SELECT e.title, COUNT(g.student_id) AS total_students
 		FROM grades g
 		JOIN exams e ON e.id = g.exam_id
+		WHERE e.school_id = $1
 		GROUP BY e.id, e.title
 		ORDER BY total_students DESC
 		LIMIT 10
-	`)
+	`, schoolID)
 	if err == nil {
 		for esRows.Next() {
 			var it examStat
@@ -69,20 +70,21 @@ func (r *BackofficeRepository) GetAdminDashboard(ctx context.Context) (map[strin
 	var d1, d2, d3, d4, d5 int64
 	_ = r.pool.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(CASE WHEN grade >= 0 AND grade <= 20 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN grade > 20 AND grade <= 40 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN grade > 40 AND grade <= 60 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN grade > 60 AND grade <= 80 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN grade > 80 AND grade <= 100 THEN 1 ELSE 0 END), 0)
-		FROM grades
-		WHERE end_time IS NOT NULL
-	`).Scan(&d1, &d2, &d3, &d4, &d5)
+			COALESCE(SUM(CASE WHEN g.grade >= 0 AND g.grade <= 20 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.grade > 20 AND g.grade <= 40 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.grade > 40 AND g.grade <= 60 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.grade > 60 AND g.grade <= 80 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.grade > 80 AND g.grade <= 100 THEN 1 ELSE 0 END), 0)
+		FROM grades g
+		JOIN exams e ON e.id = g.exam_id
+		WHERE e.school_id = $1 AND g.end_time IS NOT NULL
+	`, schoolID).Scan(&d1, &d2, &d3, &d4, &d5)
 	dist := map[string]int64{
 		"0-20": d1, "21-40": d2, "41-60": d3, "61-80": d4, "81-100": d5,
 	}
 
 	// Live sessions
-	liveSessions := r.queryLiveSessions(ctx, nil, 5)
+	liveSessions := r.queryLiveSessions(ctx, schoolID, nil, 5)
 
 	return map[string]any{
 		"students":           students,
@@ -97,16 +99,16 @@ func (r *BackofficeRepository) GetAdminDashboard(ctx context.Context) (map[strin
 	}, nil
 }
 
-func (r *BackofficeRepository) GetTeacherDashboard(ctx context.Context, userID int64, lessonIDs []int64) (map[string]any, error) {
+func (r *BackofficeRepository) GetTeacherDashboard(ctx context.Context, schoolID, userID int64, lessonIDs []int64) (map[string]any, error) {
 	if lessonIDs == nil {
 		lessonIDs = []int64{}
 	}
 	var examCount, sessionCount, questionCount int64
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exams WHERE lesson_id = ANY($1)`, lessonIDs).Scan(&examCount)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM exams WHERE school_id = $1 AND lesson_id = ANY($2)`, schoolID, lessonIDs).Scan(&examCount)
 	_ = r.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM exam_sessions es JOIN exams e ON e.id = es.exam_id WHERE e.lesson_id = ANY($1)
-	`, lessonIDs).Scan(&sessionCount)
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM questions WHERE lesson_id = ANY($1)`, lessonIDs).Scan(&questionCount)
+		SELECT COUNT(*) FROM exam_sessions es JOIN exams e ON e.id = es.exam_id WHERE es.school_id = $1 AND e.lesson_id = ANY($2)
+	`, schoolID, lessonIDs).Scan(&sessionCount)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM questions WHERE school_id = $1 AND lesson_id = ANY($2)`, schoolID, lessonIDs).Scan(&questionCount)
 
 	type lessonCountRow struct {
 		ID             int64  `json:"id"`
@@ -118,10 +120,11 @@ func (r *BackofficeRepository) GetTeacherDashboard(ctx context.Context, userID i
 		SELECT l.id, l.title, COUNT(q.id) AS questions_count
 		FROM lessons l
 		JOIN lesson_user lu ON lu.lesson_id = l.id AND lu.user_id = $1
-		LEFT JOIN questions q ON q.lesson_id = l.id
+		LEFT JOIN questions q ON q.lesson_id = l.id AND q.school_id = $2
+		WHERE l.school_id = $2
 		GROUP BY l.id, l.title
 		ORDER BY l.title ASC
-	`, userID)
+	`, userID, schoolID)
 	if err == nil {
 		for lRows.Next() {
 			var lr lessonCountRow
@@ -132,7 +135,7 @@ func (r *BackofficeRepository) GetTeacherDashboard(ctx context.Context, userID i
 		lRows.Close()
 	}
 
-	liveSessions := r.queryLiveSessions(ctx, lessonIDs, 5)
+	liveSessions := r.queryLiveSessions(ctx, schoolID, lessonIDs, 5)
 
 	return map[string]any{
 		"lesson_count":   len(lessonIDs),
@@ -144,10 +147,10 @@ func (r *BackofficeRepository) GetTeacherDashboard(ctx context.Context, userID i
 	}, nil
 }
 
-func (r *BackofficeRepository) queryLiveSessions(ctx context.Context, allowedLessons []int64, limit int) []map[string]any {
-	where := "es.start_time <= NOW() AND es.end_time >= NOW()"
-	args := []any{}
-	idx := 1
+func (r *BackofficeRepository) queryLiveSessions(ctx context.Context, schoolID int64, allowedLessons []int64, limit int) []map[string]any {
+	where := "es.school_id = $1 AND es.start_time <= NOW() AND es.end_time >= NOW()"
+	args := []any{schoolID}
+	idx := 2
 	if allowedLessons != nil {
 		where += fmt.Sprintf(" AND e.lesson_id = ANY($%d)", idx)
 		args = append(args, allowedLessons)
@@ -194,10 +197,10 @@ func (r *BackofficeRepository) queryLiveSessions(ctx context.Context, allowedLes
 
 // --- REPORTS & MANUAL GRADING ---
 
-func (r *BackofficeRepository) ListReportExams(ctx context.Context, lesson, classroom, status string, allowedLessons []int64, page, perPage int) ([]map[string]any, int64, error) {
-	where := []string{"1=1"}
-	args := []any{}
-	idx := 1
+func (r *BackofficeRepository) ListReportExams(ctx context.Context, schoolID int64, lesson, classroom, status string, allowedLessons []int64, page, perPage int) ([]map[string]any, int64, error) {
+	where := []string{"e.school_id = $1"}
+	args := []any{schoolID}
+	idx := 2
 
 	if allowedLessons != nil {
 		where = append(where, fmt.Sprintf("e.lesson_id = ANY($%d)", idx))
@@ -281,8 +284,8 @@ func (r *BackofficeRepository) ListReportExams(ctx context.Context, lesson, clas
 	return exams, total, nil
 }
 
-func (r *BackofficeRepository) GetReportExamDetail(ctx context.Context, examID int64, classroomID *int64, page, perPage int) (map[string]any, error) {
-	exam, err := r.examRepo.FindExamByID(ctx, examID)
+func (r *BackofficeRepository) GetReportExamDetail(ctx context.Context, schoolID, examID int64, classroomID *int64, page, perPage int) (map[string]any, error) {
+	exam, err := r.examRepo.FindExamByID(ctx, schoolID, examID)
 	if err != nil {
 		return nil, err
 	}
@@ -402,8 +405,8 @@ func (r *BackofficeRepository) GetReportExamDetail(ctx context.Context, examID i
 	}, nil
 }
 
-func (r *BackofficeRepository) AnalyzeStudentExam(ctx context.Context, examID, studentID int64, seRepo *StudentExamRepository) (map[string]any, error) {
-	exam, err := r.examRepo.FindExamByID(ctx, examID)
+func (r *BackofficeRepository) AnalyzeStudentExam(ctx context.Context, schoolID, examID, studentID int64, seRepo *StudentExamRepository) (map[string]any, error) {
+	exam, err := r.examRepo.FindExamByID(ctx, schoolID, examID)
 	if err != nil {
 		return nil, err
 	}
@@ -411,11 +414,11 @@ func (r *BackofficeRepository) AnalyzeStudentExam(ctx context.Context, examID, s
 	var st domain.Student
 	var cl domain.Classroom
 	err = r.pool.QueryRow(ctx, `
-		SELECT st.id, st.classroom_id, st.nisn, st.name, st.gender, c.id, c.title
+		SELECT st.id, st.school_id, st.classroom_id, st.nisn, st.name, st.gender, c.id, c.title
 		FROM students st
 		JOIN classrooms c ON c.id = st.classroom_id
-		WHERE st.id = $1 LIMIT 1
-	`, studentID).Scan(&st.ID, &st.ClassroomID, &st.NISN, &st.Name, &st.Gender, &cl.ID, &cl.Title)
+		WHERE st.id = $1 AND st.school_id = $2 LIMIT 1
+	`, studentID, schoolID).Scan(&st.ID, &st.SchoolID, &st.ClassroomID, &st.NISN, &st.Name, &st.Gender, &cl.ID, &cl.Title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -475,7 +478,10 @@ func (r *BackofficeRepository) AnalyzeStudentExam(ctx context.Context, examID, s
 	}, nil
 }
 
-func (r *BackofficeRepository) GradeManualAnswer(ctx context.Context, examID, answerID int64, score float64, seRepo *StudentExamRepository) (float64, error) {
+func (r *BackofficeRepository) GradeManualAnswer(ctx context.Context, schoolID, examID, answerID int64, score float64, seRepo *StudentExamRepository) (float64, error) {
+	if _, err := r.examRepo.FindExamByID(ctx, schoolID, examID); err != nil {
+		return 0, err
+	}
 	isCorrect := "N"
 	if score >= 50 {
 		isCorrect = "Y"
@@ -495,11 +501,11 @@ func (r *BackofficeRepository) GradeManualAnswer(ctx context.Context, examID, an
 		return 0, err
 	}
 
-	return r.RecalculateStudentGrade(ctx, examID, studentID, &sessionID, seRepo)
+	return r.RecalculateStudentGrade(ctx, schoolID, examID, studentID, &sessionID, seRepo)
 }
 
-func (r *BackofficeRepository) RecalculateStudentGrade(ctx context.Context, examID, studentID int64, sessionIDOpt *int64, seRepo *StudentExamRepository) (float64, error) {
-	exam, err := r.examRepo.FindExamByID(ctx, examID)
+func (r *BackofficeRepository) RecalculateStudentGrade(ctx context.Context, schoolID, examID, studentID int64, sessionIDOpt *int64, seRepo *StudentExamRepository) (float64, error) {
+	exam, err := r.examRepo.FindExamByID(ctx, schoolID, examID)
 	if err != nil {
 		return 0, err
 	}
@@ -536,18 +542,16 @@ func (r *BackofficeRepository) RecalculateStudentGrade(ctx context.Context, exam
 	return summary.Grade, nil
 }
 
-func (r *BackofficeRepository) UnblockGrade(ctx context.Context, gradeID int64, allowedLessons []int64) error {
-	if allowedLessons != nil {
-		var lessonID int64
-		err := r.pool.QueryRow(ctx, `
-			SELECT e.lesson_id FROM grades g JOIN exams e ON e.id = g.exam_id WHERE g.id = $1
-		`, gradeID).Scan(&lessonID)
-		if err != nil {
-			return ErrNotFound
-		}
-		if !containsInt64(allowedLessons, lessonID) {
-			return errors.New("forbidden")
-		}
+func (r *BackofficeRepository) UnblockGrade(ctx context.Context, schoolID, gradeID int64, allowedLessons []int64) error {
+	var lessonID int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT e.lesson_id FROM grades g JOIN exams e ON e.id = g.exam_id WHERE g.id = $1 AND e.school_id = $2
+	`, gradeID, schoolID).Scan(&lessonID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if allowedLessons != nil && !containsInt64(allowedLessons, lessonID) {
+		return errors.New("forbidden")
 	}
 	tag, err := r.pool.Exec(ctx, `
 		UPDATE grades SET is_blocked = FALSE, leave_count = 0, updated_at = NOW() WHERE id = $1
@@ -561,13 +565,13 @@ func (r *BackofficeRepository) UnblockGrade(ctx context.Context, gradeID int64, 
 	return nil
 }
 
-func (r *BackofficeRepository) FinalizeGrade(ctx context.Context, gradeID int64, allowedLessons []int64, seRepo *StudentExamRepository) (float64, error) {
+func (r *BackofficeRepository) FinalizeGrade(ctx context.Context, schoolID, gradeID int64, allowedLessons []int64, seRepo *StudentExamRepository) (float64, error) {
 	var examID, sessionID, studentID, lessonID int64
 	err := r.pool.QueryRow(ctx, `
 		SELECT g.exam_id, g.exam_session_id, g.student_id, e.lesson_id
 		FROM grades g JOIN exams e ON e.id = g.exam_id
-		WHERE g.id = $1 LIMIT 1
-	`, gradeID).Scan(&examID, &sessionID, &studentID, &lessonID)
+		WHERE g.id = $1 AND e.school_id = $2 LIMIT 1
+	`, gradeID, schoolID).Scan(&examID, &sessionID, &studentID, &lessonID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -578,7 +582,7 @@ func (r *BackofficeRepository) FinalizeGrade(ctx context.Context, gradeID int64,
 		return 0, errors.New("forbidden")
 	}
 
-	exam, err := r.examRepo.FindExamByID(ctx, examID)
+	exam, err := r.examRepo.FindExamByID(ctx, schoolID, examID)
 	if err != nil {
 		return 0, err
 	}
@@ -604,8 +608,8 @@ func (r *BackofficeRepository) FinalizeGrade(ctx context.Context, gradeID int64,
 	return summary.Grade, nil
 }
 
-func (r *BackofficeRepository) GetGradesForExport(ctx context.Context, examID int64, classroomID *int64) (*domain.Exam, []map[string]any, error) {
-	exam, err := r.examRepo.FindExamByID(ctx, examID)
+func (r *BackofficeRepository) GetGradesForExport(ctx context.Context, schoolID, examID int64, classroomID *int64) (*domain.Exam, []map[string]any, error) {
+	exam, err := r.examRepo.FindExamByID(ctx, schoolID, examID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -655,8 +659,8 @@ func (r *BackofficeRepository) GetGradesForExport(ctx context.Context, examID in
 
 // --- LIVE MONITORING ---
 
-func (r *BackofficeRepository) GetSessionMonitoring(ctx context.Context, sessionID int64, search, statusFilter string, page, perPage int) (map[string]any, error) {
-	session, err := r.examRepo.FindExamSessionByID(ctx, sessionID)
+func (r *BackofficeRepository) GetSessionMonitoring(ctx context.Context, schoolID, sessionID int64, search, statusFilter string, page, perPage int) (map[string]any, error) {
+	session, err := r.examRepo.FindExamSessionByID(ctx, schoolID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -797,9 +801,9 @@ func (r *BackofficeRepository) GetSessionMonitoring(ctx context.Context, session
 	}, nil
 }
 
-func (r *BackofficeRepository) ResetStudentLoginSession(ctx context.Context, studentID int64) error {
+func (r *BackofficeRepository) ResetStudentLoginSession(ctx context.Context, schoolID, studentID int64) error {
 	r.cache.Delete(studentSessionCacheKey(studentID))
-	tag, err := r.pool.Exec(ctx, `UPDATE students SET session_id = NULL, updated_at = NOW() WHERE id = $1`, studentID)
+	tag, err := r.pool.Exec(ctx, `UPDATE students SET session_id = NULL, updated_at = NOW() WHERE id = $1 AND school_id = $2`, studentID, schoolID)
 	if err != nil {
 		return err
 	}
@@ -811,23 +815,41 @@ func (r *BackofficeRepository) ResetStudentLoginSession(ctx context.Context, stu
 
 // --- SETTINGS, PRINT CARDS, & RESET DATA ---
 
-func (r *BackofficeRepository) GetFullSettings(ctx context.Context) (*domain.Setting, error) {
+func (r *BackofficeRepository) GetFullSettings(ctx context.Context, schoolID int64) (*domain.Setting, error) {
 	var s domain.Setting
 	var cardRaw []byte
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, app_name, app_logo, enable_min_time_submit, min_time_submit,
+		SELECT id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
 		       enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time,
 		       exam_card_settings, created_at, updated_at
-		FROM settings ORDER BY id ASC LIMIT 1
-	`).Scan(
-		&s.ID, &s.AppName, &s.AppLogo, &s.EnableMinTimeSubmit, &s.MinTimeSubmit,
+		FROM settings
+		WHERE school_id = $1
+		LIMIT 1
+	`, schoolID).Scan(
+		&s.ID, &s.SchoolID, &s.AppName, &s.AppLogo, &s.EnableMinTimeSubmit, &s.MinTimeSubmit,
 		&s.EnableAutoBlock, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
 		&cardRaw, &s.CreatedAt, &s.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &domain.Setting{AppName: "YUME CBT", AutoRefreshTokenTime: 15}, nil
-	}
-	if err != nil {
+		var schoolName string
+		if err2 := r.pool.QueryRow(ctx, `SELECT name FROM schools WHERE id = $1 LIMIT 1`, schoolID).Scan(&schoolName); err2 != nil || strings.TrimSpace(schoolName) == "" {
+			schoolName = "YUME CBT"
+		}
+		err = r.pool.QueryRow(ctx, `
+			INSERT INTO settings (school_id, app_name, enable_min_time_submit, min_time_submit, enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time)
+			VALUES ($1, $2, FALSE, 0, FALSE, FALSE, 15)
+			RETURNING id, school_id, app_name, app_logo, enable_min_time_submit, min_time_submit,
+			          enable_auto_block, enable_auto_refresh_token, auto_refresh_token_time,
+			          exam_card_settings, created_at, updated_at
+		`, schoolID, schoolName).Scan(
+			&s.ID, &s.SchoolID, &s.AppName, &s.AppLogo, &s.EnableMinTimeSubmit, &s.MinTimeSubmit,
+			&s.EnableAutoBlock, &s.EnableAutoRefreshToken, &s.AutoRefreshTokenTime,
+			&cardRaw, &s.CreatedAt, &s.UpdatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	if len(cardRaw) > 0 {
@@ -836,23 +858,23 @@ func (r *BackofficeRepository) GetFullSettings(ctx context.Context) (*domain.Set
 	return &s, nil
 }
 
-func (r *BackofficeRepository) UpdateSettings(ctx context.Context, s *domain.Setting) (*domain.Setting, error) {
+func (r *BackofficeRepository) UpdateSettings(ctx context.Context, schoolID int64, s *domain.Setting) (*domain.Setting, error) {
 	_, err := r.pool.Exec(ctx, `
 		UPDATE settings
 		SET app_name = $1, app_logo = $2, enable_min_time_submit = $3, min_time_submit = $4,
 		    enable_auto_block = $5, enable_auto_refresh_token = $6, auto_refresh_token_time = $7,
 		    updated_at = NOW()
-		WHERE id = $8
+		WHERE id = $8 AND school_id = $9
 	`, s.AppName, s.AppLogo, s.EnableMinTimeSubmit, s.MinTimeSubmit,
-		s.EnableAutoBlock, s.EnableAutoRefreshToken, s.AutoRefreshTokenTime, s.ID)
+		s.EnableAutoBlock, s.EnableAutoRefreshToken, s.AutoRefreshTokenTime, s.ID, schoolID)
 	if err != nil {
 		return nil, err
 	}
-	r.cache.Delete("app_setting")
-	return r.GetFullSettings(ctx)
+	r.cache.Delete(fmt.Sprintf("app_setting:%d", schoolID))
+	return r.GetFullSettings(ctx, schoolID)
 }
 
-func (r *BackofficeRepository) UpdateExamCardSettings(ctx context.Context, settingID int64, cardJSON json.RawMessage) error {
+func (r *BackofficeRepository) UpdateExamCardSettings(ctx context.Context, schoolID, settingID int64, cardJSON json.RawMessage) error {
 	var arg any
 	if len(cardJSON) == 0 || string(cardJSON) == "null" {
 		arg = nil
@@ -860,21 +882,21 @@ func (r *BackofficeRepository) UpdateExamCardSettings(ctx context.Context, setti
 		arg = string(cardJSON)
 	}
 	_, err := r.pool.Exec(ctx, `
-		UPDATE settings SET exam_card_settings = $1::jsonb, updated_at = NOW() WHERE id = $2
-	`, arg, settingID)
+		UPDATE settings SET exam_card_settings = $1::jsonb, updated_at = NOW() WHERE id = $2 AND school_id = $3
+	`, arg, settingID, schoolID)
 	if err == nil {
-		r.cache.Delete("app_setting")
+		r.cache.Delete(fmt.Sprintf("app_setting:%d", schoolID))
 	}
 	return err
 }
 
-func (r *BackofficeRepository) GetStudentsByClassroomID(ctx context.Context, classroomID int64) ([]domain.Student, error) {
+func (r *BackofficeRepository) GetStudentsByClassroomID(ctx context.Context, schoolID, classroomID int64) ([]domain.Student, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, classroom_id, nisn, name, gender, created_at, updated_at
+		SELECT id, school_id, classroom_id, nisn, name, gender, created_at, updated_at
 		FROM students
-		WHERE classroom_id = $1
+		WHERE classroom_id = $1 AND school_id = $2
 		ORDER BY name ASC
-	`, classroomID)
+	`, classroomID, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -883,7 +905,7 @@ func (r *BackofficeRepository) GetStudentsByClassroomID(ctx context.Context, cla
 	out := make([]domain.Student, 0)
 	for rows.Next() {
 		var s domain.Student
-		if err := rows.Scan(&s.ID, &s.ClassroomID, &s.NISN, &s.Name, &s.Gender, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.SchoolID, &s.ClassroomID, &s.NISN, &s.Name, &s.Gender, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -900,14 +922,14 @@ type PrintCardStudentRow struct {
 	Classroom string `json:"classroom"`
 }
 
-func (r *BackofficeRepository) GetStudentsForPrintCards(ctx context.Context, studentIDs []int64) ([]PrintCardStudentRow, error) {
+func (r *BackofficeRepository) GetStudentsForPrintCards(ctx context.Context, schoolID int64, studentIDs []int64) ([]PrintCardStudentRow, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT st.id, st.nisn, st.name, st.password, st.gender, c.title
 		FROM students st
 		JOIN classrooms c ON c.id = st.classroom_id
-		WHERE st.id = ANY($1)
+		WHERE st.id = ANY($1) AND st.school_id = $2
 		ORDER BY c.title ASC, st.name ASC
-	`, studentIDs)
+	`, studentIDs, schoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -924,29 +946,39 @@ func (r *BackofficeRepository) GetStudentsForPrintCards(ctx context.Context, stu
 	return out, rows.Err()
 }
 
-func (r *BackofficeRepository) ResetAcademicData(ctx context.Context) error {
+func (r *BackofficeRepository) ResetAcademicData(ctx context.Context, schoolID int64) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `
-		TRUNCATE TABLE grades, answers, exam_groups, exam_sessions, exam_questions, exams,
-		               questions, classroom_exam, students, classrooms, lesson_user, lessons
-		RESTART IDENTITY CASCADE
-	`); err != nil {
-		return err
+	queries := []string{
+		`DELETE FROM grades g USING exams e WHERE g.exam_id = e.id AND e.school_id = $1`,
+		`DELETE FROM answers a USING exams e WHERE a.exam_id = e.id AND e.school_id = $1`,
+		`DELETE FROM exam_groups eg USING exams e WHERE eg.exam_id = e.id AND e.school_id = $1`,
+		`DELETE FROM exam_sessions WHERE school_id = $1`,
+		`DELETE FROM exam_questions eq USING exams e WHERE eq.exam_id = e.id AND e.school_id = $1`,
+		`DELETE FROM classroom_exam ce USING exams e WHERE ce.exam_id = e.id AND e.school_id = $1`,
+		`DELETE FROM exams WHERE school_id = $1`,
+		`DELETE FROM questions WHERE school_id = $1`,
+		`DELETE FROM students WHERE school_id = $1`,
+		`DELETE FROM classrooms WHERE school_id = $1`,
+		`DELETE FROM lesson_user lu USING lessons l WHERE lu.lesson_id = l.id AND l.school_id = $1`,
+		`DELETE FROM lessons WHERE school_id = $1`,
+		`DELETE FROM users WHERE school_id = $1 AND role = 'guru'`,
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE role = 'guru'`); err != nil {
-		return err
+	for _, q := range queries {
+		if _, err := tx.Exec(ctx, q, schoolID); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 
-	r.cache.Delete("app_setting")
-	r.cache.Delete("students_total_count")
+	r.cache.Delete(fmt.Sprintf("app_setting:%d", schoolID))
+	r.cache.Delete(fmt.Sprintf("students_total_count:%d", schoolID))
 	return nil
 }
 

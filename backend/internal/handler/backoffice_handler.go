@@ -53,18 +53,26 @@ func NewBackofficeHandler(
 // --- DASHBOARDS ---
 
 func (h *BackofficeHandler) AdminDashboard(w http.ResponseWriter, r *http.Request) {
-	data, err := h.repo.GetAdminDashboard(r.Context())
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	data, err := h.repo.GetAdminDashboard(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat dashboard admin.")
 		return
 	}
-	data["license"] = h.subSvc.GetLicenseInfo(r.Context())
+	data["license"] = h.subSvc.GetSchoolLicenseInfo(r.Context(), schoolID)
 	response.OK(w, "", data)
 }
 
 func (h *BackofficeHandler) TeacherDashboard(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	subject := middleware.SubjectFromContext(r.Context())
-	data, err := h.repo.GetTeacherDashboard(r.Context(), subject.ID, subject.LessonIDs)
+	data, err := h.repo.GetTeacherDashboard(r.Context(), schoolID, subject.ID, subject.LessonIDs)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat dashboard guru.")
 		return
@@ -75,18 +83,22 @@ func (h *BackofficeHandler) TeacherDashboard(w http.ResponseWriter, r *http.Requ
 // --- REPORTS & MANUAL GRADING ---
 
 func (h *BackofficeHandler) ListReports(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	_, page, perPage := parsePagination(r, 15)
 	lesson := r.URL.Query().Get("lesson")
 	classroom := r.URL.Query().Get("classroom")
 	status := r.URL.Query().Get("status")
 
-	items, total, err := h.repo.ListReportExams(r.Context(), lesson, classroom, status, teacherLessonScope(r), page, perPage)
+	items, total, err := h.repo.ListReportExams(r.Context(), schoolID, lesson, classroom, status, teacherLessonScope(r), page, perPage)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat laporan ujian.")
 		return
 	}
-	lessons, _ := h.masterRepo.ListAllLessons(r.Context())
-	classrooms, _ := h.masterRepo.ListAllClassrooms(r.Context())
+	lessons, _ := h.masterRepo.ListAllLessons(r.Context(), schoolID)
+	classrooms, _ := h.masterRepo.ListAllClassrooms(r.Context(), schoolID)
 
 	response.OK(w, "", map[string]any{
 		"exams":             items,
@@ -102,13 +114,17 @@ func (h *BackofficeHandler) ListReports(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *BackofficeHandler) ShowReport(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
 
-	exam, err := h.examRepo.FindExamByID(r.Context(), examID)
+	exam, err := h.examRepo.FindExamByID(r.Context(), schoolID, examID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -126,7 +142,7 @@ func (h *BackofficeHandler) ShowReport(w http.ResponseWriter, r *http.Request) {
 	}
 	_, page, perPage := parsePagination(r, 20)
 
-	data, err := h.repo.GetReportExamDetail(r.Context(), examID, classroomID, page, perPage)
+	data, err := h.repo.GetReportExamDetail(r.Context(), schoolID, examID, classroomID, page, perPage)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat detail laporan.")
 		return
@@ -135,6 +151,10 @@ func (h *BackofficeHandler) ShowReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BackofficeHandler) AnalyzeReport(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, ok1 := parseIDParam(r, "id")
 	studentID, ok2 := parseIDParam(r, "studentId")
 	if !ok1 || !ok2 {
@@ -142,7 +162,7 @@ func (h *BackofficeHandler) AnalyzeReport(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	exam, err := h.examRepo.FindExamByID(r.Context(), examID)
+	exam, err := h.examRepo.FindExamByID(r.Context(), schoolID, examID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -152,7 +172,7 @@ func (h *BackofficeHandler) AnalyzeReport(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	data, err := h.repo.AnalyzeStudentExam(r.Context(), examID, studentID, h.studentExamRepo)
+	data, err := h.repo.AnalyzeStudentExam(r.Context(), schoolID, examID, studentID, h.studentExamRepo)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "Data analisis tidak ditemukan.")
@@ -165,12 +185,16 @@ func (h *BackofficeHandler) AnalyzeReport(w http.ResponseWriter, r *http.Request
 }
 
 func (h *BackofficeHandler) GradeAnswer(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, ok := parseIDParam(r, "id")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID ujian tidak valid.")
 		return
 	}
-	exam, err := h.examRepo.FindExamByID(r.Context(), examID)
+	exam, err := h.examRepo.FindExamByID(r.Context(), schoolID, examID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -193,7 +217,7 @@ func (h *BackofficeHandler) GradeAnswer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	newGrade, err := h.repo.GradeManualAnswer(r.Context(), examID, req.AnswerID, req.ManualScore, h.studentExamRepo)
+	newGrade, err := h.repo.GradeManualAnswer(r.Context(), schoolID, examID, req.AnswerID, req.ManualScore, h.studentExamRepo)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Jawaban tidak ditemukan.")
 		return
@@ -202,13 +226,17 @@ func (h *BackofficeHandler) GradeAnswer(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *BackofficeHandler) RecalculateGrade(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, ok1 := parseIDParam(r, "id")
 	studentID, ok2 := parseIDParam(r, "studentId")
 	if !ok1 || !ok2 {
 		response.Error(w, http.StatusBadRequest, "ID tidak valid.")
 		return
 	}
-	exam, err := h.examRepo.FindExamByID(r.Context(), examID)
+	exam, err := h.examRepo.FindExamByID(r.Context(), schoolID, examID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -218,7 +246,7 @@ func (h *BackofficeHandler) RecalculateGrade(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	newGrade, err := h.repo.RecalculateStudentGrade(r.Context(), examID, studentID, nil, h.studentExamRepo)
+	newGrade, err := h.repo.RecalculateStudentGrade(r.Context(), schoolID, examID, studentID, nil, h.studentExamRepo)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Data nilai tidak ditemukan.")
 		return
@@ -227,12 +255,16 @@ func (h *BackofficeHandler) RecalculateGrade(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *BackofficeHandler) UnblockStudent(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	gradeID, ok := parseIDParam(r, "gradeId")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID grade tidak valid.")
 		return
 	}
-	if err := h.repo.UnblockGrade(r.Context(), gradeID, teacherLessonScope(r)); err != nil {
+	if err := h.repo.UnblockGrade(r.Context(), schoolID, gradeID, teacherLessonScope(r)); err != nil {
 		if err.Error() == "forbidden" {
 			response.Error(w, http.StatusForbidden, "Akses ditolak.")
 			return
@@ -244,12 +276,16 @@ func (h *BackofficeHandler) UnblockStudent(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *BackofficeHandler) FinalizeStudent(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	gradeID, ok := parseIDParam(r, "gradeId")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID grade tidak valid.")
 		return
 	}
-	finalGrade, err := h.repo.FinalizeGrade(r.Context(), gradeID, teacherLessonScope(r), h.studentExamRepo)
+	finalGrade, err := h.repo.FinalizeGrade(r.Context(), schoolID, gradeID, teacherLessonScope(r), h.studentExamRepo)
 	if err != nil {
 		if err.Error() == "forbidden" {
 			response.Error(w, http.StatusForbidden, "Akses ditolak.")
@@ -262,6 +298,10 @@ func (h *BackofficeHandler) FinalizeStudent(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *BackofficeHandler) ExportReportExcel(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	examID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("exam_id")), 10, 64)
 	if err != nil || examID <= 0 {
 		response.Error(w, http.StatusBadRequest, "exam_id wajib diisi.")
@@ -274,7 +314,7 @@ func (h *BackofficeHandler) ExportReportExcel(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	exam, rawRows, err := h.repo.GetGradesForExport(r.Context(), examID, classroomID)
+	exam, rawRows, err := h.repo.GetGradesForExport(r.Context(), schoolID, examID, classroomID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Ujian tidak ditemukan.")
 		return
@@ -317,7 +357,11 @@ func (h *BackofficeHandler) ExportReportExcel(w http.ResponseWriter, r *http.Req
 // --- LIVE MONITORING ---
 
 func (h *BackofficeHandler) ListMonitoringSessions(w http.ResponseWriter, r *http.Request) {
-	items, _, err := h.examRepo.ListExamSessions(r.Context(), "", teacherLessonScope(r), 1, 100)
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	items, _, err := h.examRepo.ListExamSessions(r.Context(), schoolID, "", teacherLessonScope(r), 1, 100)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat daftar sesi.")
 		return
@@ -326,12 +370,16 @@ func (h *BackofficeHandler) ListMonitoringSessions(w http.ResponseWriter, r *htt
 }
 
 func (h *BackofficeHandler) ShowMonitoring(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	sessionID, ok := parseIDParam(r, "sessionId")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID sesi tidak valid.")
 		return
 	}
-	session, err := h.examRepo.FindExamSessionByID(r.Context(), sessionID)
+	session, err := h.examRepo.FindExamSessionByID(r.Context(), schoolID, sessionID)
 	if err != nil {
 		response.Error(w, http.StatusNotFound, "Sesi tidak ditemukan.")
 		return
@@ -345,7 +393,7 @@ func (h *BackofficeHandler) ShowMonitoring(w http.ResponseWriter, r *http.Reques
 	status := r.URL.Query().Get("status")
 	_, page, perPage := parsePagination(r, 20)
 
-	data, err := h.repo.GetSessionMonitoring(r.Context(), sessionID, search, status, page, perPage)
+	data, err := h.repo.GetSessionMonitoring(r.Context(), schoolID, sessionID, search, status, page, perPage)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat monitoring sesi.")
 		return
@@ -354,12 +402,16 @@ func (h *BackofficeHandler) ShowMonitoring(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *BackofficeHandler) ResetStudentLogin(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	studentID, ok := parseIDParam(r, "studentId")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID siswa tidak valid.")
 		return
 	}
-	if err := h.repo.ResetStudentLoginSession(r.Context(), studentID); err != nil {
+	if err := h.repo.ResetStudentLoginSession(r.Context(), schoolID, studentID); err != nil {
 		response.Error(w, http.StatusNotFound, "Siswa tidak ditemukan.")
 		return
 	}
@@ -369,7 +421,11 @@ func (h *BackofficeHandler) ResetStudentLogin(w http.ResponseWriter, r *http.Req
 // --- PRINT EXAM CARDS ---
 
 func (h *BackofficeHandler) PrintCardsConfig(w http.ResponseWriter, r *http.Request) {
-	setting, err := h.repo.GetFullSettings(r.Context())
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	setting, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat konfigurasi kartu.")
 		return
@@ -388,12 +444,16 @@ func (h *BackofficeHandler) PrintCardsConfig(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *BackofficeHandler) PrintCardsClassroomStudents(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	classroomID, ok := parseIDParam(r, "classroomId")
 	if !ok {
 		response.Error(w, http.StatusBadRequest, "ID kelas tidak valid.")
 		return
 	}
-	students, err := h.repo.GetStudentsByClassroomID(r.Context(), classroomID)
+	students, err := h.repo.GetStudentsByClassroomID(r.Context(), schoolID, classroomID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat siswa kelas.")
 		return
@@ -402,6 +462,10 @@ func (h *BackofficeHandler) PrintCardsClassroomStudents(w http.ResponseWriter, r
 }
 
 func (h *BackofficeHandler) UpdatePrintCardTemplate(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "Payload multipart tidak valid.")
 		return
@@ -417,7 +481,7 @@ func (h *BackofficeHandler) UpdatePrintCardTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	setting, err := h.repo.GetFullSettings(r.Context())
+	setting, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat pengaturan.")
 		return
@@ -475,7 +539,7 @@ func (h *BackofficeHandler) UpdatePrintCardTemplate(w http.ResponseWriter, r *ht
 	}
 
 	finalJSON, _ := json.Marshal(resolved)
-	if err := h.repo.UpdateExamCardSettings(r.Context(), setting.ID, finalJSON); err != nil {
+	if err := h.repo.UpdateExamCardSettings(r.Context(), schoolID, setting.ID, finalJSON); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal menyimpan template kartu.")
 		return
 	}
@@ -484,7 +548,11 @@ func (h *BackofficeHandler) UpdatePrintCardTemplate(w http.ResponseWriter, r *ht
 }
 
 func (h *BackofficeHandler) ResetPrintCardTemplate(w http.ResponseWriter, r *http.Request) {
-	setting, err := h.repo.GetFullSettings(r.Context())
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	setting, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err == nil && setting.ID > 0 {
 		existing := service.ResolveExamCardConfig(setting.ExamCardSettings, nil)
 		if d, ok := existing["design"].(map[string]any); ok {
@@ -497,7 +565,7 @@ func (h *BackofficeHandler) ResetPrintCardTemplate(w http.ResponseWriter, r *htt
 				h.storage.DeleteSettingsImage(&v)
 			}
 		}
-		_ = h.repo.UpdateExamCardSettings(r.Context(), setting.ID, nil)
+		_ = h.repo.UpdateExamCardSettings(r.Context(), schoolID, setting.ID, nil)
 	}
 	response.OK(w, "Desain kartu peserta dikembalikan ke default!", map[string]any{
 		"card_config": service.DefaultExamCardConfig(),
@@ -505,6 +573,10 @@ func (h *BackofficeHandler) ResetPrintCardTemplate(w http.ResponseWriter, r *htt
 }
 
 func (h *BackofficeHandler) BuildPrintCardsData(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		StudentIDs    []int64        `json:"student_ids"`
 		PaperSize     string         `json:"paper_size"`
@@ -528,14 +600,14 @@ func (h *BackofficeHandler) BuildPrintCardsData(w http.ResponseWriter, r *http.R
 		overrides["layout"] = layoutOv
 	}
 
-	setting, err := h.repo.GetFullSettings(r.Context())
+	setting, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat pengaturan.")
 		return
 	}
 
 	cardConfig := service.ResolveExamCardConfig(setting.ExamCardSettings, overrides)
-	students, err := h.repo.GetStudentsForPrintCards(r.Context(), req.StudentIDs)
+	students, err := h.repo.GetStudentsForPrintCards(r.Context(), schoolID, req.StudentIDs)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat data siswa.")
 		return
@@ -579,7 +651,11 @@ func (h *BackofficeHandler) BuildPrintCardsData(w http.ResponseWriter, r *http.R
 // --- SETTINGS & RESET DATA ---
 
 func (h *BackofficeHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
-	s, err := h.repo.GetFullSettings(r.Context())
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
+	s, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat pengaturan.")
 		return
@@ -588,6 +664,10 @@ func (h *BackofficeHandler) GetSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	if err := r.ParseMultipartForm(10 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "Format form tidak valid.")
 		return
@@ -612,7 +692,7 @@ func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Reques
 		autoRefreshTime = 15
 	}
 
-	cur, err := h.repo.GetFullSettings(r.Context())
+	cur, err := h.repo.GetFullSettings(r.Context(), schoolID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memuat pengaturan.")
 		return
@@ -639,7 +719,7 @@ func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Reques
 	cur.EnableAutoRefreshToken = enableAutoRefresh
 	cur.AutoRefreshTokenTime = autoRefreshTime
 
-	updated, err := h.repo.UpdateSettings(r.Context(), cur)
+	updated, err := h.repo.UpdateSettings(r.Context(), schoolID, cur)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal memperbarui pengaturan.")
 		return
@@ -648,6 +728,10 @@ func (h *BackofficeHandler) UpdateSettings(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *BackofficeHandler) ResetData(w http.ResponseWriter, r *http.Request) {
+	schoolID, ok := requireSchoolID(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		PIN string `json:"pin"`
 	}
@@ -660,11 +744,11 @@ func (h *BackofficeHandler) ResetData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.repo.ResetAcademicData(r.Context()); err != nil {
+	if err := h.repo.ResetAcademicData(r.Context(), schoolID); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Gagal mereset data akademik.")
 		return
 	}
-	response.OK(w, "Semua data akademik berhasil direset!", nil)
+	response.OK(w, "Semua data akademik sekolah ini berhasil direset!", nil)
 }
 
 func maxInt(a, b int) int {
