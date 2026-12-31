@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"cbt-backend/internal/cache"
 	"cbt-backend/internal/config"
@@ -44,7 +45,12 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 	r := chi.NewRouter()
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
+	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.CORS(cfg))
+
+	staffLoginLimiter := middleware.NewRateLimiter(20, time.Minute, "Terlalu banyak percobaan login. Silakan tunggu 1 menit lalu coba lagi.")
+	studentLoginLimiter := middleware.NewRateLimiter(60, time.Minute, "Terlalu banyak percobaan login siswa. Silakan tunggu 1 menit lalu coba lagi.")
+	resetDataLimiter := middleware.NewRateLimiter(5, time.Minute, "Terlalu banyak percobaan reset data. Silakan tunggu 1 menit lalu coba lagi.")
 
 	// Static storage files (/storage/questions/*, /storage/settings/*)
 	storageAbs, _ := filepath.Abs(cfg.StoragePath)
@@ -58,9 +64,9 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 		api.Get("/license", authHandler.License)
 
 		// Public auth endpoints
-		api.Post("/auth/login", authHandler.StaffLogin)
+		api.With(staffLoginLimiter.Middleware).Post("/auth/login", authHandler.StaffLogin)
 		api.Post("/auth/logout", authHandler.Logout)
-		api.Post("/student/login", authHandler.StudentLogin)
+		api.With(studentLoginLimiter.Middleware).Post("/student/login", authHandler.StudentLogin)
 
 		// Authenticated routes
 		api.Group(func(protected chi.Router) {
@@ -250,7 +256,7 @@ func NewRouter(cfg *config.Config, pool *pgxpool.Pool, cacheStore cache.Store) h
 				admin.Get("/settings", backofficeHandler.GetSettings)
 				admin.Post("/settings", backofficeHandler.UpdateSettings)
 				admin.Put("/settings", backofficeHandler.UpdateSettings)
-				admin.Post("/settings/reset-data", backofficeHandler.ResetData)
+				admin.Post("/settings/reset-data", resetDataLimiter.Middleware(http.HandlerFunc(backofficeHandler.ResetData)).ServeHTTP)
 			})
 		})
 	})

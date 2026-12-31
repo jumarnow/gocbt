@@ -510,6 +510,6 @@ func (h *SuperAdminHandler) ImpersonateSchoolAdmin(w http.ResponseWriter, r *htt
 
 	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, impersonated)
 
-	setAuthCookie(w, token)
+	setAuthCookie(w, r, token)
 	response.OK(w, "Berhasil masuk sebagai administrator sekolah.", payload)
 }

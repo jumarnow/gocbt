@@ -96,7 +96,7 @@ func (h *AuthHandler) StaffLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, subject)
-	setAuthCookie(w, token)
+	setAuthCookie(w, r, token)
 	response.OK(w, "Login berhasil.", payload)
 }
 
@@ -168,12 +168,12 @@ func (h *AuthHandler) StudentLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	setAuthCookie(w, token)
+	setAuthCookie(w, r, token)
 	response.OK(w, "Login siswa berhasil.", payload)
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	clearAuthCookie(w)
+	clearAuthCookie(w, r)
 	response.OK(w, "Logout berhasil.", nil)
 }
 
@@ -182,7 +182,7 @@ func (h *AuthHandler) StudentLogout(w http.ResponseWriter, r *http.Request) {
 	if subject != nil && subject.Type == "student" {
 		_ = h.authSvc.LogoutStudent(r.Context(), subject.ID)
 	}
-	clearAuthCookie(w)
+	clearAuthCookie(w, r)
 	response.OK(w, "Logout siswa berhasil.", nil)
 }
 
@@ -200,7 +200,7 @@ func (h *AuthHandler) StopImpersonation(w http.ResponseWriter, r *http.Request) 
 	}
 
 	payload := buildAuthSessionPayload(r.Context(), h.cfg, h.authSvc, h.subSvc, token, restored)
-	setAuthCookie(w, token)
+	setAuthCookie(w, r, token)
 	response.OK(w, "Mode impersonasi dihentikan.", payload)
 }
 
@@ -270,23 +270,25 @@ func (h *AuthHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	response.OK(w, "Profil berhasil diperbarui.", updated)
 }
 
-func setAuthCookie(w http.ResponseWriter, token string) {
+func setAuthCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cbt_token",
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   middleware.IsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   12 * 3600,
 	})
 }
 
-func clearAuthCookie(w http.ResponseWriter) {
+func clearAuthCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "cbt_token",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   middleware.IsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

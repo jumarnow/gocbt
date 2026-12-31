@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -741,7 +742,8 @@ func (h *BackofficeHandler) ResetData(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "Payload JSON tidak valid.")
 		return
 	}
-	if strings.TrimSpace(req.PIN) != h.cfg.ResetDataPIN {
+	pin := strings.TrimSpace(req.PIN)
+	if subtle.ConstantTimeCompare([]byte(pin), []byte(h.cfg.ResetDataPIN)) != 1 {
 		response.ValidationError(w, "PIN yang dimasukkan salah.", map[string]string{"pin": "PIN yang dimasukkan salah."})
 		return
 	}

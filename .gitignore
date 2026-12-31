@@ -44,3 +44,6 @@ pnpm-debug.log*
 *.log
 tmp/
 temp/
+
+# Commercial / marketing assets (keep local only)
+marketing/shopee/
